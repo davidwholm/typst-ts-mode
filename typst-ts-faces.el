@@ -264,34 +264,27 @@ nil for no math color or background."
   :group 'typst-ts-faces)
 
 (defface typst-ts-math-indicator-face
-  '((t :inherit shadow))
+  '((t :inherit font-lock-constant-face))
   "Face for math indicator $."
   :group 'typst-ts-faces)
 
 ;; code from Auctex
 (defface typst-ts-superscript-face
-  '((t (:height 0.85)))
-  "Face used for superscripts."
+  '((t nil))
+  "Face used for superscripts.
+Their size and shift come from `typst-ts-math-script-display'."
   :group 'typst-ts-faces)
 
 ;; code from Auctex
 (defface typst-ts-subscript-face
-  '((t (:height 0.85)))
-  "Face used for subscripts."
+  '((t nil))
+  "Face used for subscripts.
+Their size and shift come from `typst-ts-math-script-display'."
   :group 'typst-ts-faces)
 
 ;; code from Auctex
 (defface typst-ts-script-char-face
-  (let ((font '(:inherit underline)))
-    `((((class grayscale) (background light))
-       (:foreground "gray25" ,@font))
-      (((class grayscale) (background dark))
-       (:foreground "gray" ,@font))
-      (((class color) (background light))
-       (:foreground "DarkRed"))
-      (((class color) (background dark))
-       (:foreground "salmon"))
-      (t (,@font))))
+  '((t :inherit (bold font-lock-constant-face)))
   "Face used for the script chars ^ and _."
   :group 'typst-ts-faces)
 

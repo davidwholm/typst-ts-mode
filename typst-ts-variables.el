@@ -76,9 +76,13 @@ for the same reason.  Takes effect only while `buffer-face-mode' is
 on."
   :type 'boolean)
 
-(defcustom typst-ts-math-script-display '((raise -0.5) . (raise 0.5))
+(defcustom typst-ts-math-script-display '(((raise -0.2) (height 0.7))
+                                         . ((raise 0.3) (height 0.7)))
   "Display specification for subscript and superscript content.
-The car is used for subscript, the cdr is used for superscripts."
+The car is used for subscript, the cdr is used for superscripts.
+The default sets scripts as Typst does: at 70%, with baselines
+shifted 0.25 em down and 0.36 em up (New Computer Modern Math).
+`raise' counts in line heights, which are about 1.2 em."
   :type '(cons (choice (sexp :tag "Subscript form")
                        (const :tag "No lowering" nil))
                (choice (sexp :tag "Superscript form")
