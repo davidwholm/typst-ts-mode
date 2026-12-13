@@ -218,14 +218,19 @@ If you want to enable/disable specific font lock feature, please change
 
 ;; modified from Auctex
 (defun typst-ts-unfontify-region (beg end &rest _ignored)
-  "Unfontify region from BEG to END."
+  "Unfontify region from BEG to END.
+Also remove the display of math scripts, which
+`typst-ts-render-math-scripts-fn' marks with `typst-ts-math-script',
+whatever `typst-ts-math-script-display' makes it."
   (font-lock-default-unfontify-region beg end)
   (while (< beg end)
     (let ((next (next-single-property-change beg 'display nil end))
           (prop (get-text-property beg 'display)))
-      (when (and (eq (car-safe prop) 'raise)
-                 (null (cddr prop)))
-        (remove-text-properties beg next '(display rear-nonsticky)))
+      (when (or (get-text-property beg 'typst-ts-math-script)
+                (and (eq (car-safe prop) 'raise)
+                     (null (cddr prop))))
+        (remove-text-properties
+         beg next '(display nil rear-nonsticky nil typst-ts-math-script nil)))
       (setq beg next))))
 
 
@@ -245,7 +250,8 @@ NODE: see `treesit-font-lock-rules'."
      ns ne
      `(
        rear-nonsticky (display)
-       display ,display-properties))
+       display ,display-properties
+       typst-ts-math-script t))
     (add-face-text-property
      ns ne
      face)))
