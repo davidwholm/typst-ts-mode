@@ -99,7 +99,7 @@ If BUFFER is nil, use current buffer."
           (kill-buffer buffer)
           (when window
             (delete-window window)))))
-    (run-hooks typst-ts-watch-after-watch-hook)
+    (run-hooks 'typst-ts-watch-after-watch-hook)
     (typst-ts-watch--sync-session-state session-key nil)))
 
 (defun typst-ts-watch--handle-target-change (&optional old-session-key)
@@ -223,7 +223,7 @@ PROC: process; OUTPUT: new output from PROC."
              (result-file (typst-ts-compile-get-result-pdf-filename)))
     (if (gethash session-key typst-ts-watch--sessions)
         (message "Watch is already running for target file: %s" target-file)
-      (run-hooks typst-ts-watch-before-watch-hook)
+      (run-hooks 'typst-ts-watch-before-watch-hook)
       (let* ((process-name (format "%s<%s>" typst-ts-watch-process-name target-file))
              (process-buffer-name (format "%s<%s>" typst-ts-watch-process-buffer-name target-file))
              (process-buffer (get-buffer-create process-buffer-name))

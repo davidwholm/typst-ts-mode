@@ -127,7 +127,7 @@ When using a prefix argument or the optional argument PREVIEW,
     (add-hook 'compilation-finish-functions
               (typst-ts-compile-and-preview--compilation-finish-function
                (current-buffer))))
-  (run-hooks typst-ts-compile-before-compilation-hook)
+  (run-hooks 'typst-ts-compile-before-compilation-hook)
 
   ;; The reason to take such a awkward solution is that `compilation-finish-functions'
   ;; should be a global variable and also its functions. It doesn't work if we

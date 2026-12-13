@@ -146,7 +146,7 @@ Stored as an absolute path and used as default candidate for other buffers.")
 
 
 (defcustom typst-ts-compile-before-compilation-hook nil
-  "Hook runs after compile."
+  "Hook run before `typst-ts-compile' starts compiling."
   :type 'hook
   :group 'typst-ts-compile)
 
@@ -199,9 +199,9 @@ your `display-buffer-alist', then this option will be covered by that rule."
   :group 'typst-ts-watch)
 
 (defvar typst-ts-watch-before-watch-hook nil
-  "Hook runs before compile.")
+  "Hook run before a watch process starts.")
 (defvar typst-ts-watch-after-watch-hook nil
-  "Hook runs after compile.")
+  "Hook run after a watch process has stopped.")
 
 
 (provide 'typst-ts-variables)
