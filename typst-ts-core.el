@@ -80,21 +80,16 @@ POS.  May return nil."
 
 (defun typst-ts-core-for-lines-covered-by-node (node fn)
   "Execute FN on all lines covered by NODE.
-Currently the effect of FN shouldn't change line number."
-  (let ((ns (treesit-node-start node))
-        ;; use line number not position since when editing, position of node end
-        ;; changes, but the information is not updated
-        (ne-line-num (line-number-at-pos (treesit-node-end node))))
-    (save-excursion
-      (goto-char ns)
-      ;; TODO, `line-number-at-pos' on every line is expensive
-      ;; rewrite this to narrow the buffer
-      (while (< (line-number-at-pos) ne-line-num)
-        (funcall fn)
-        (forward-line 1))
-      ;; in case the last line is the last line of buffer, we separate this
-      ;; operation from while loop
-      (funcall fn))))
+FN runs at the start of each line, and should not add or remove lines."
+  (save-excursion
+    ;; A marker: FN may change the text, and NODE is not updated
+    (let ((end (copy-marker (treesit-node-end node))))
+      (goto-char (treesit-node-start node))
+      (funcall fn)
+      (while (and (zerop (forward-line 1))
+                  (<= (point) end))
+        (funcall fn))
+      (set-marker end nil))))
 
 
 ;; Emacs 29 doesn't support string type PRED, so this function is created for
