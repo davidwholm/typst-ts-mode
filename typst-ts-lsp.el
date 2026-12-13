@@ -66,18 +66,23 @@ Will override old versions."
            (inside-archive (concat "tinymist-" arch os "/tinymist")))
       (url-copy-file url-path tinymist-archive t)
       (url-copy-file url-hash hash-file t)
-      (unless (=
-               0
-               (let ((default-directory
-                      (file-name-directory hash-file)))
-                 (call-process "sha256sum" nil nil nil
-                               "-c" hash-file)))
+      ;; In Lisp: sha256sum is not on every system (older macOS)
+      (unless (equal
+               (car (split-string
+                     (with-temp-buffer
+                       (insert-file-contents hash-file)
+                       (buffer-string))))
+               (with-temp-buffer
+                 (set-buffer-multibyte nil)
+                 (insert-file-contents-literally tinymist-archive)
+                 (secure-hash 'sha256 (current-buffer))))
         (user-error "The hashes don't match"))
-      (call-process "tar" nil nil nil
-                    "-xzf" tinymist-archive
-                    "-C" (file-name-directory tinymist-archive)
-                    "--strip-components=1"
-                    inside-archive)
+      (unless (eq 0 (call-process "tar" nil nil nil
+                                  "-xzf" tinymist-archive
+                                  "-C" (file-name-directory tinymist-archive)
+                                  "--strip-components=1"
+                                  inside-archive))
+        (user-error "Could not unpack %s" tinymist-archive))
       (delete-file tinymist-archive t)
       (delete-file hash-file t)
       (rename-file (concat (file-name-directory tinymist-archive) "tinymist")
