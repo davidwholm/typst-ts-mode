@@ -49,8 +49,9 @@
 (require 'typst-ts-transient)
 
 ;; ==============================================================================
-;; TODO typst has three modes (namely 'markup', 'code' and 'math')
-;; Currently only add common settings to syntax table
+;; Typst has three modes: markup, code and math.  The syntax table has
+;; what holds in all of them; `typst-ts--syntax-propertize' corrects it
+;; from the syntax tree where a character means different things.
 (defvar typst-ts-syntax-table
   (let ((st (make-syntax-table)))
     ;; comment
@@ -62,6 +63,55 @@
     ;; the "$" of math (see `typst-ts--list-node-p').
     (modify-syntax-entry  ?$     "."       st)
     st))
+
+(defun typst-ts--syntax-propertize (beg end)
+  "Set the syntax of characters from BEG to END by the syntax tree.
+A double quote delimits strings only in strings (in markup it is a quote),
+\"/\" and \"*\" start and end comments only in comments (and not
+in URLs or around strong text), and the backticks around raw text
+delimit it like a string.  See `syntax-propertize-function'."
+  (goto-char beg)
+  (while (re-search-forward "[\"/*`]" end t)
+    (let* ((pos (match-beginning 0))
+           (char (char-after pos))
+           (outer
+            (treesit-parent-until
+             (treesit-node-at pos 'typst)
+             (lambda (n)
+               (member (treesit-node-type n)
+                       '("string" "comment" "raw_span" "raw_blck")))
+             t))
+           (type (treesit-node-type outer))
+           (edge (and outer
+                      (or (= pos (treesit-node-start outer))
+                          (= pos (1- (treesit-node-end outer)))))))
+      (pcase char
+        (?\" (unless (equal type "string")
+               (put-text-property pos (1+ pos) 'syntax-table
+                                  (string-to-syntax "."))))
+        ((or ?/ ?*) (unless (equal type "comment")
+                      (put-text-property pos (1+ pos) 'syntax-table
+                                         (string-to-syntax "."))))
+        (?` (put-text-property pos (1+ pos) 'syntax-table
+                               (string-to-syntax
+                                (if (and edge (member type '("raw_span" "raw_blck")))
+                                    "|"
+                                  "."))))))))
+
+(defun typst-ts--syntax-flush (ranges _parser)
+  "Make syntax properties be set again where the tree changed, at RANGES.
+Text before an edit can change meaning, for example the backtick
+that a raw text closed later opens.  For `treesit-parser-add-notifier'."
+  (when ranges
+    (syntax-ppss-flush-cache (apply #'min (mapcar #'car ranges)))))
+
+(defun typst-ts--syntax-reparse (&rest _)
+  "Reparse now, so that `typst-ts--syntax-flush' sees the changes.
+The parser reparses only when the tree is used, and `syntax-ppss'
+does not use it for text it has already propertized.  For
+`after-change-functions'."
+  (when (treesit-parser-p treesit-primary-parser)
+    (treesit-parser-root-node treesit-primary-parser)))
 
 (defvar typst-ts-font-lock-settings
   (treesit-font-lock-rules
@@ -834,6 +884,9 @@ typst tree sitter grammar (at least %s)!" (current-time-string min-time))
     (user-error "Tree-sitter for Typst isn't available"))
 
   (setq-local treesit-primary-parser (treesit-parser-create 'typst))
+  (setq-local syntax-propertize-function #'typst-ts--syntax-propertize)
+  (treesit-parser-add-notifier treesit-primary-parser #'typst-ts--syntax-flush)
+  (add-hook 'after-change-functions #'typst-ts--syntax-reparse nil t)
 
   ;; Comments.
   (typst-ts-comment-setup)
