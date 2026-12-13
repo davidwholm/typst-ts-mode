@@ -36,28 +36,16 @@ By default the treesit mode will be preferred.
 If the user does not have the grammar installed it will fallback to the
 non treesitter mode.
 If there is no fitting mode or no lang it will be `normal-mode'."
-  (let* ((lang (treesit-node-text
-                (treesit-node-child-by-field-name
-                 (treesit-node-parent
-                  (with-current-buffer parent-buffer
-                    (treesit-node-at beg 'typst)))
-                 "lang")))
-         (lang (gethash lang typst-ts-els-tag-lang-map))
-         (lang (when lang  ; TODO
-                 (if (eq lang 'cpp)
-                     "c++"
-                   (symbol-name lang))))
-         (ts-mode (intern-soft
-                   (concat lang "-ts-mode")))
-         (non-ts-mode (intern-soft
-                       (concat lang "-mode"))))
-    (cond
-     ((not lang) (normal-mode))
-     ((and (treesit-language-available-p (intern lang) nil)
-           (fboundp ts-mode))
-      (funcall ts-mode))
-     ((fboundp non-ts-mode) (funcall non-ts-mode))
-     (t (normal-mode)))))
+  (if-let* ((lang (treesit-node-text
+                   (treesit-node-child-by-field-name
+                    (treesit-node-parent
+                     (with-current-buffer parent-buffer
+                       (treesit-node-at beg 'typst)))
+                    "lang")
+                   t))
+            (mode (typst-ts-els-get-lang-mode lang)))
+      (funcall mode)
+    (normal-mode)))
 
 (defun typst-ts-edit-indirect ()
   "Edit the block at point with `edit-indirect-region'."

@@ -21,6 +21,7 @@
 ;; Functionality to embed other languages in typst documentation.
 
 ;;; Code:
+(require 'cl-lib)
 (require 'treesit)
 (require 'typst-ts-core)
 
@@ -227,17 +228,48 @@
   "Raw block tag -> tree sitter language map.")
 
 
+;; Tags that the generated table above misses
+(dolist (tag '(("elisp" . emacs-lisp) ("emacs-lisp" . emacs-lisp)
+               ("jsx" . js) ("shell" . bash) ("console" . bash)))
+  (unless (gethash (car tag) typst-ts-els-tag-lang-map)
+    (puthash (car tag) (cdr tag) typst-ts-els-tag-lang-map)))
+
+(defvar typst-ts-els-lang-modes
+  '((c++ cpp c++-ts-mode c++-mode)
+    (c-sharp c-sharp csharp-ts-mode csharp-mode)
+    (bash bash bash-ts-mode sh-mode)
+    (js javascript js-ts-mode js-mode)
+    (typescriptreact tsx tsx-ts-mode nil)
+    (objective-c nil nil objc-mode)
+    (orgmode nil nil org-mode)
+    (restructuredtext nil nil rst-mode)
+    (ini nil nil conf-mode)
+    (txt nil nil text-mode))
+  "Modes of languages whose names differ from the language's.
+Each entry is (LANG TS-LANGUAGE TS-MODE MODE): for LANG, a value of
+`typst-ts-els-tag-lang-map', use TS-MODE if the tree-sitter grammar
+TS-LANGUAGE is available, and otherwise MODE.  A language without an
+entry uses LANG-ts-mode with grammar LANG, or else LANG-mode.")
+
 ;; refer to markdown-get-lang-mode
 (defun typst-ts-els-get-lang-mode (lang)
-  "Return major mode that should be used for LANG.
-LANG is a string, and the returned major mode is a symbol."
-  (let ((lang-norm (downcase lang)))
-    (cl-find-if
-     (lambda (mode) (and mode (fboundp mode)))
-     (list
-      (and (treesit-language-available-p (intern lang-norm))
-           (intern (concat lang-norm "-ts-mode")))
-      (intern (concat lang-norm "-mode"))))))
+  "Return the major mode for the language of raw block tag LANG.
+LANG is a string, such as \"py\" or \"python\"; it can also be a
+language of `typst-ts-els-tag-lang-map', such as \"c++\".  Return
+nil if there is no such mode."
+  (when-let* ((lang (or (gethash (downcase lang) typst-ts-els-tag-lang-map)
+                        (intern (downcase lang)))))
+    (pcase-let ((`(,ts-lang ,ts-mode ,mode)
+                 (or (cdr (assq lang typst-ts-els-lang-modes))
+                     (list lang
+                           (intern (format "%s-ts-mode" lang))
+                           (intern (format "%s-mode" lang))))))
+      (cl-find-if
+       #'fboundp
+       (list (and ts-lang ts-mode
+                  (treesit-language-available-p ts-lang)
+                  ts-mode)
+             mode)))))
 
 ;; refer to `markdown-fontify-code-block-natively'
 (defun typst-ts-els-fontify-raw-block (lang-mode start end)

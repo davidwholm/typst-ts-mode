@@ -268,18 +268,10 @@ whose language cannot be found or be loaded.
 BLOB-NODE."
   (let* ((bns (treesit-node-start blob-node))
          (bne (treesit-node-end blob-node))
-         (lang-node? (treesit-node-prev-sibling blob-node))
-         lang-node lang lang-mode)
-
-    (when (equal (treesit-node-type lang-node?) "ident")
-      (setq lang-node lang-node?))
-
-    (when lang-node
-      (setq lang (gethash
-                  (downcase (treesit-node-text lang-node))
-                  typst-ts-els-tag-lang-map))
-      (when lang
-        (setq lang-mode (typst-ts-els-get-lang-mode (symbol-name lang)))))
+         (lang-node (treesit-node-prev-sibling blob-node))
+         (lang-mode (and (equal (treesit-node-type lang-node) "ident")
+                         (typst-ts-els-get-lang-mode
+                          (treesit-node-text lang-node t)))))
 
     (if lang-mode
         (typst-ts-els-fontify-raw-block lang-mode bns bne)
