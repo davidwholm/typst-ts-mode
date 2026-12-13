@@ -82,6 +82,8 @@ Choosing current file unsets `typst-main-file'."
       (delete-file-local-variable 'typst-main-file))
     (when (fboundp 'typst-ts-set-compile-command)
       (typst-ts-set-compile-command))
+    (when (fboundp 'typst-ts-lsp-pin-main)
+      (typst-ts-lsp-pin-main t))
     (cond
      ((not (buffer-modified-p))
       (message "Updated main file: %s"

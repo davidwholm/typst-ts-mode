@@ -84,5 +84,35 @@ Will override old versions."
                    typst-ts-lsp-download-path
                    t))))
 
+;; tinymist does not read `typst-main-file': pin it through the server.
+
+(declare-function eglot-managed-p "eglot")
+(declare-function eglot-current-server "eglot")
+(declare-function jsonrpc-running-p "jsonrpc")
+(declare-function jsonrpc-async-request "jsonrpc")
+(declare-function typst-ts-compile-get-target-file "typst-ts-compile")
+(defvar typst-main-file)
+
+(defun typst-ts-lsp-pin-main (&optional unpin)
+  "Tell tinymist that `typst-main-file' is the main file.
+Without a `typst-main-file', leave the pin alone, or remove it when
+UNPIN is non-nil.  Does nothing unless Eglot manages the buffer.
+`typst-ts-mode' runs this from `eglot-managed-mode-hook', and
+`typst-ts-main-file-ask' after it changes the main file."
+  (when-let* (((derived-mode-p 'typst-ts-mode))
+              ((or typst-main-file unpin))
+              ;; The hook also runs when Eglot stops managing the buffer,
+              ;; possibly after the server has already exited.
+              ((fboundp 'eglot-managed-p))
+              ((eglot-managed-p))
+              (server (eglot-current-server))
+              ((jsonrpc-running-p server)))
+    (jsonrpc-async-request
+     server :workspace/executeCommand
+     (list :command "tinymist.pinMain"
+           :arguments (vector (and typst-main-file
+                                   (typst-ts-compile-get-target-file))))
+     :success-fn #'ignore)))
+
 (provide 'typst-ts-lsp)
 ;;; typst-ts-lsp.el ends here

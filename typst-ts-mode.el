@@ -915,6 +915,9 @@ typst tree sitter grammar (at least %s)!" (current-time-string min-time))
   (setq-local outline-heading-alist typst-ts-outline-heading-alist)
 
 
+  ;; tinymist: pin the main file when Eglot starts managing the buffer.
+  (add-hook 'eglot-managed-mode-hook #'typst-ts-lsp-pin-main nil t)
+
   ;; auto fill function
   (setq-local normal-auto-fill-function #'typst-ts-editing-auto-fill-function)
 
