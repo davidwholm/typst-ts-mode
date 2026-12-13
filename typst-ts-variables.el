@@ -67,6 +67,15 @@ options, to a command as in `<typst-executable> compile <target-file>
   :group 'typst-ts)
 
 ;; code from Auctex
+(defcustom typst-ts-fixed-pitch-indentation t
+  "Whether to draw indentation in `fixed-pitch' under a buffer face.
+With `variable-pitch-mode' (often from `text-mode-hook'), spaces
+before math and code are narrower than the fixed-pitch text in it,
+so nested lines do not line up.  Org draws indentation fixed-pitch
+for the same reason.  Takes effect only while `buffer-face-mode' is
+on."
+  :type 'boolean)
+
 (defcustom typst-ts-math-script-display '((raise -0.5) . (raise 0.5))
   "Display specification for subscript and superscript content.
 The car is used for subscript, the cdr is used for superscripts."

@@ -928,6 +928,16 @@ typst tree sitter grammar (at least %s)!" (current-time-string min-time))
 
   (treesit-major-mode-setup)
 
+  ;; Fixed-pitch indentation under `variable-pitch-mode'.  After
+  ;; `treesit-major-mode-setup': `font-lock-add-keywords' sets up
+  ;; font-lock from `font-lock-defaults', which that sets.
+  (font-lock-add-keywords
+   nil '(("^[ \t]+" 0 (and typst-ts-fixed-pitch-indentation
+                            (bound-and-true-p buffer-face-mode)
+                            'fixed-pitch)
+          append))
+   t)
+
   (setq-local font-lock-unfontify-region-function #'typst-ts-unfontify-region)
   (setq-local indent-line-function #'typst-ts-indent-line-function)
   (add-hook 'typst-ts-mode-hook (lambda ()
