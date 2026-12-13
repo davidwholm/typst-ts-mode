@@ -30,6 +30,7 @@
 
 ;;; Code:
 
+(require 'cl-lib)
 (require 'treesit)
 (require 'outline)
 (require 'elec-pair)
@@ -341,6 +342,124 @@ NODE, PARENT and BOL see `treesit-simple-indent-rules'."
        (string-match-p typst-ts--container-node-types-regexp gp-node-type)
        (equal "section" ggp-node-type)))))
 
+;; Math calls like cases(...), and lines in display math (also while it
+;; is unclosed, or after a blank line), which the rules below would
+;; leave at the indentation of the line before or at column 0.
+
+(defun typst-ts-indent--math-call (node parent bol)
+  "Return the math call whose arguments the line at BOL is part of.
+NODE and PARENT are as in `treesit-simple-indent-rules'.  Math calls
+like cases(...) have no node around their arguments, so the
+container rules miss them."
+  (let ((n (or node parent))
+        found)
+    (when (and (null node) parent
+               (equal (treesit-node-type parent) "call")
+               (< (treesit-node-start parent) bol))
+      (setq found parent))
+    (while (and n (not found))
+      (let ((p (treesit-node-parent n)))
+        (cond
+         ((or (null p) (member (treesit-node-type n) '("math" "code")))
+          (setq n nil))
+         ((and (equal (treesit-node-type p) "call")
+               (not (equal (treesit-node-field-name n) "item"))
+               (< (treesit-node-start p) bol))
+          (setq found p))
+         (t (setq n p)))))
+    ;; Only calls in math: code calls have their own container nodes.
+    (and found
+         (equal (treesit-node-type
+                 (treesit-parent-until
+                  found (lambda (x) (member (treesit-node-type x)
+                                            '("math" "code")))))
+                "math")
+         found)))
+
+(defun typst-ts-indent--math-call-first-arg (call)
+  "Return the first argument of CALL if it is on the line of its \"(\"."
+  (when-let* ((open (cl-find "(" (treesit-node-children call)
+                             :key #'treesit-node-type :test #'equal))
+              (arg (treesit-node-next-sibling open))
+              ((not (equal (treesit-node-type arg) ")"))))
+    (and (= (line-number-at-pos (treesit-node-start open))
+            (line-number-at-pos (treesit-node-start arg)))
+         arg)))
+
+(defun typst-ts-indent--math-call-closing-p (node call)
+  "Return non-nil if NODE is the closing parenthesis of CALL."
+  (and node (equal (treesit-node-type node) ")")
+       (treesit-node-eq (treesit-node-parent node) call)))
+
+(defun typst-ts-indent--math-call-anchor (node parent bol)
+  "Return the anchor for a line in the arguments of a math call.
+That is the first argument when it follows the \"(\" on its line,
+as in vec(a,, and else the indentation of the line where the call
+starts.  NODE, PARENT and BOL are as in `treesit-simple-indent-rules'."
+  (let* ((call (typst-ts-indent--math-call node parent bol))
+         (first (typst-ts-indent--math-call-first-arg call)))
+    (if (and first (not (typst-ts-indent--math-call-closing-p node call)))
+        (treesit-node-start first)
+      (save-excursion
+        (goto-char (treesit-node-start call))
+        (back-to-indentation)
+        (point)))))
+
+(defun typst-ts-indent--math-call-offset (node parent bol)
+  "Return the indentation offset for a line in a math call.
+Arguments go one step past the line where the call starts, unless
+they line up with a first argument on the line of the \"(\"; the
+closing parenthesis lines up with the line where the call starts.
+NODE, PARENT and BOL are as in `treesit-simple-indent-rules'."
+  (let ((call (typst-ts-indent--math-call node parent bol)))
+    (if (or (typst-ts-indent--math-call-closing-p node call)
+            (typst-ts-indent--math-call-first-arg call))
+        0
+      typst-ts-indent-offset)))
+
+(defun typst-ts-indent--math-opener (node parent bol)
+  "Return the opening \"$\" of display math that the line at BOL is in.
+Only when that \"$\" is on an earlier line, and the math is the
+innermost container of the line.  While the math is still unclosed,
+the parser makes it an ERROR, so then count the \"$\" in the ERROR.
+NODE and PARENT are as in `treesit-simple-indent-rules'."
+  (let* ((start (or node parent (treesit-node-on bol bol)))
+         (container (treesit-parent-until
+                     start
+                     (lambda (n)
+                       (string-match-p
+                        (concat "\\`\\(?:" typst-ts--container-node-types-regexp
+                                "\\|ERROR\\)\\'")
+                        (treesit-node-type n)))
+                     t))
+         (open
+          (pcase (and container (treesit-node-type container))
+            ("math" (treesit-node-start container))
+            ("ERROR"
+             (save-excursion
+               (let ((dollars nil))
+                 (goto-char (treesit-node-start container))
+                 (while (re-search-forward "\\(?:^\\|[^\\]\\)\\(\\$\\)" bol t)
+                   (push (match-beginning 1) dollars)
+                   (goto-char (match-end 1)))
+                 (and (cl-oddp (length dollars)) (car dollars))))))))
+    (and open
+         (< open (save-excursion (goto-char bol) (line-beginning-position)))
+         open)))
+
+(defun typst-ts-indent--math-opener-anchor (node parent bol)
+  "Return the indentation of the line with the math's opening \"$\".
+NODE, PARENT and BOL are as in `treesit-simple-indent-rules'."
+  (save-excursion
+    (goto-char (typst-ts-indent--math-opener node parent bol))
+    (back-to-indentation)
+    (point)))
+
+(defun typst-ts-indent--math-opener-offset (_node _parent bol)
+  "Return 0 for a line starting with the closing \"$\", else one step.
+BOL is as in `treesit-simple-indent-rules'."
+  (if (eq (char-after bol) ?$) 0 typst-ts-indent-offset))
+
 (defvar typst-ts-indent-rules
   ;; debug tips:
   ;; use `typst-ts/util/setup-indent-debug-environment' function in `side/utils.el'
@@ -365,6 +484,11 @@ NODE, PARENT and BOL see `treesit-simple-indent-rules'."
      ;;             (treesit-node-parent (treesit-node-parent parent)) bol)
      ;;    nil)
      ;;  parent-bol 0)
+
+     (typst-ts-indent--math-call typst-ts-indent--math-call-anchor
+                                 typst-ts-indent--math-call-offset)
+     (typst-ts-indent--math-opener typst-ts-indent--math-opener-anchor
+                                   typst-ts-indent--math-opener-offset)
 
      ((and no-node (parent-is "source_file")) prev-line 0)
      ((parent-is "source_file") column-0 0)
