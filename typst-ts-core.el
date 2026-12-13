@@ -34,9 +34,9 @@
   :group 'typst-ts)
 
 (defconst typst-ts-core--container-node-types
-  ;; '_math_group' here is because `treesit-parent-until' doesn't hanlde node type alias well
-  ;; TODO file a bug
-  '("block" "content" "group" "math" "_math_group"))
+  ;; Groups in math are a hidden rule aliased to group: the tree has
+  ;; them as group too.
+  '("block" "content" "group" "math"))
 
 (defconst typst-ts--container-node-types-regexp
   (regexp-opt typst-ts-core--container-node-types)
