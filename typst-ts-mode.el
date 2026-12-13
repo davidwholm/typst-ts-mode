@@ -809,9 +809,11 @@ typst tree sitter grammar (at least %s)!" (current-time-string min-time))
     ;; FIXME: Try and find a better way (maybe by changing electric-pair).
     (remove-hook 'post-self-insert-hook
                  #'electric-pair-post-self-insert-function t)
+    ;; Buffer-locally, and before `electric-indent-mode' indents (depth
+    ;; 60), as Emacs runs `electric-pair-open-newline-between-pairs-psif'.
     (add-hook 'post-self-insert-hook
               #'typst-ts-electric-pair-open-newline-between-pairs-psif
-              t))
+              50 t))
 
   ;; Set Compile Command
   (ignore-errors
