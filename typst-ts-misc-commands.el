@@ -50,6 +50,14 @@ When it is local it will open it inside Emacs (THING will be a relative link)."
     (treesit-install-language-grammar 'typst)))
 
 
+(defun typst-ts-mc--pandoc-reads-typst-p ()
+  "Return non-nil if pandoc lists typst among its input formats."
+  (with-temp-buffer
+    (and (eq 0 (ignore-errors
+                 (call-process "pandoc" nil t nil "--list-input-formats")))
+         (progn (goto-char (point-min))
+                (re-search-forward "^typst$" nil t)))))
+
 (defun typst-ts-mc-export-to-markdown ()
   "Export current file to markdown.
 Require pandoc to be installed."
@@ -70,7 +78,10 @@ Require pandoc to be installed."
          (output-file-name
           (file-name-with-extension file-name "md"))
          (buffer-name (format "*pandoc %s*" file-name)))
-    ;; TODO: check if installed pandoc supports typst
+    (unless (executable-find "pandoc")
+      (user-error "Exporting needs pandoc, which is not installed"))
+    (unless (typst-ts-mc--pandoc-reads-typst-p)
+      (user-error "This pandoc cannot read Typst: it needs pandoc 3.1.2 or later"))
     (start-process "pandoc"
                    buffer-name
                    "pandoc" "-o" output-file-name file-name)
