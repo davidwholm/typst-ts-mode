@@ -56,6 +56,10 @@
     (modify-syntax-entry  ?/     ". 124b"  st)
     (modify-syntax-entry  ?*     ". 23"    st)
     (modify-syntax-entry  ?\n    "> b"     st)
+    ;; "$" is a word character in the standard table, so word and sexp
+    ;; motions took "y$" in "$x + y$" as one word.  The syntax tree pairs
+    ;; the "$" of math (see `typst-ts--list-node-p').
+    (modify-syntax-entry  ?$     "."       st)
     st))
 
 (defvar typst-ts-font-lock-settings
@@ -268,6 +272,46 @@ BLOB-NODE."
     (if lang-mode
         (typst-ts-els-fontify-raw-block lang-mode bns bne)
       (put-text-property bns bne 'face 'typst-ts-markup-rawblock-blob-face))))
+
+(defun typst-ts--list-node-p (node)
+  "Return non-nil if NODE is a list for sexp motion.
+That is a node between delimiters, like (...), [...], {...}, $...$,
+\"...\", *...*, _..._, `...` or <...>, and embedded code #... (so
+that the whole of #f(x)[y] is one sexp in markup)."
+  (or (equal (treesit-node-type node) "code")
+      (when-let* ((first (treesit-node-child node 0)))
+        (and (member (treesit-node-type first)
+                     '("(" "[" "{" "$" "\"" "*" "_" "`" "<"))
+             (> (treesit-node-child-count node) 1)))))
+
+(defun typst-ts--bare-bracket-p (node)
+  "Return non-nil if NODE is a bracket of math call arguments.
+In math, f(a, b) has no node around its arguments: the brackets are
+children of the call, so the tree has no list there.  Sexp motion
+from such a bracket uses the syntax table, which pairs it.  (The
+grammar wraps some of these brackets in a node of the same type.)"
+  (let ((type (treesit-node-type node))
+        (parent (treesit-node-parent node)))
+    (while (and parent (equal (treesit-node-type parent) type))
+      (setq parent (treesit-node-parent parent)))
+    (and (member type '("(" ")" "[" "]" "{" "}"))
+         parent
+         (member (treesit-node-type parent) '("call" "apply")))))
+
+(defvar typst-ts-thing-settings
+  `((typst
+     (sexp (not ,(rx bos (or "source_file" "formula" "parbreak"
+                             "section" "content" "linebreak" "space")
+                     eos)))
+     (list typst-ts--list-node-p)
+     (sexp-default typst-ts--bare-bracket-p)
+     (text ,(rx bos (or "text" "comment" "blob") eos))))
+  "`treesit-thing-settings' for `typst-ts-mode'.
+Lists are the delimited nodes (`typst-ts--list-node-p'), so they
+include $...$, *...* and _..._; within a list, atoms such as
+identifiers and words move as the syntax table says.
+\\[treesit-cycle-sexp-thing] switches to moving over every node
+\(`sexp') instead.")
 
 (defconst typst-ts-font-lock-feature-list
   '((comment common)
@@ -718,8 +762,9 @@ typst tree sitter grammar (at least %s)!" (current-time-string min-time))
 
   ;; treesit-defun-name-function
 
-  ;; (setq-local treesit-thing-settings
-  ;;             `((typst ())))
+  ;; Sexp, list, transpose, paren-matching and hideshow commands follow
+  ;; the tree: `treesit-major-mode-setup' sets them up from these.
+  (setq-local treesit-thing-settings typst-ts-thing-settings)
 
   ;; Outline
   (if nil  ; (>= emacs-major-version 30)
