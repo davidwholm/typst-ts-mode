@@ -870,6 +870,14 @@ typst tree sitter grammar (at least %s)!" (current-time-string min-time))
 
   ;; Font Lock
   (setq-local treesit-font-lock-settings typst-ts-font-lock-settings)
+  ;; A "#!" first line, with a grammar that parses it (shebang node).
+  (when (ignore-errors (treesit-query-compile 'typst '((shebang)) t))
+    (setq-local treesit-font-lock-settings
+                (append treesit-font-lock-settings
+                        (treesit-font-lock-rules
+                         :language 'typst
+                         :feature 'comment
+                         '((shebang) @font-lock-comment-face)))))
   (setq-local treesit-font-lock-feature-list typst-ts-font-lock-feature-list)
 
   ;; Indentation
