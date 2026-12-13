@@ -771,19 +771,22 @@ nil and parbreak."
   (treesit-indent))
 
 (defun typst-ts-electric-pair-open-newline-between-pairs-psif ()
-  "Custom version of `electric-pair-open-newline-between-pairs-psif'.
-It provide the ability to automatically open a new line for '$' character."
-  (when (and (if (functionp electric-pair-open-newline-between-pairs)
+  "Open a line between \"$\" pairs, like Emacs does between brackets.
+`electric-pair-open-newline-between-pairs-psif' pairs brackets by the
+syntax table, where \"$\" is no bracket.  `typst-ts-mode' adds this
+to `post-self-insert-hook' before `electric-indent-mode' indents, as
+Emacs adds its own."
+  (when (and electric-pair-mode
+             (if (functionp electric-pair-open-newline-between-pairs)
                  (funcall electric-pair-open-newline-between-pairs)
                electric-pair-open-newline-between-pairs)
              (eq last-command-event ?\n)
              (< (1+ (point-min)) (point) (point-max))
-             (let ((cb (save-excursion
-                         (skip-chars-backward "\t\s")
-                         (char-before (1- (point)))))
-                   (ca (char-after)))
-               (or (eq cb (matching-paren ca))
-                   (and (eq cb ?\$) (eq ca ?\$)))))
+             (eq (char-after) ?$)
+             (eq (save-excursion
+                   (skip-chars-backward "\t\s")
+                   (char-before (1- (point))))
+                 ?$))
     (save-excursion (newline 1 t))))
 
 (defun typst-ts-check-grammar-version ()
@@ -814,18 +817,6 @@ typst tree sitter grammar (at least %s)!" (current-time-string min-time))
 
 (defun typst-ts-after-hook-function ()
   "Run after all hooks in `typst-ts-hook'."
-  ;; patch `electric-pair-post-self-insert-function' function
-  (when electric-pair-mode
-    ;; add-function :override buffer-locally doesn't work, so we do this...
-    ;; FIXME: Try and find a better way (maybe by changing electric-pair).
-    (remove-hook 'post-self-insert-hook
-                 #'electric-pair-post-self-insert-function t)
-    ;; Buffer-locally, and before `electric-indent-mode' indents (depth
-    ;; 60), as Emacs runs `electric-pair-open-newline-between-pairs-psif'.
-    (add-hook 'post-self-insert-hook
-              #'typst-ts-electric-pair-open-newline-between-pairs-psif
-              50 t))
-
   ;; Set Compile Command
   (ignore-errors
     (typst-ts-set-compile-command))
@@ -835,13 +826,6 @@ typst tree sitter grammar (at least %s)!" (current-time-string min-time))
   ;; Although without enabling `outline-minor-mode' also works, enabling it
   ;; provides outline ellipsis (if you use `set-display-table-slot' to set)
   (outline-minor-mode t)
-
-  ;; FIXME
-  ;; necessary for
-  ;; `typst-ts-cycle'(`typst-ts-editing--indent-item-node-lines')
-  ;; since it calculate offset based on character
-  ;; (maybe also some indentation rules)
-  (indent-tabs-mode -1)
 
   (typst-ts-check-grammar-version))
 
@@ -863,6 +847,15 @@ typst tree sitter grammar (at least %s)!" (current-time-string min-time))
   (typst-ts-comment-setup)
 
   ;; Electric
+  ;; Before `electric-indent-mode' indents, as Emacs runs
+  ;; `electric-pair-open-newline-between-pairs-psif'.  Local functions
+  ;; run after the global ones, at the t in the local value, unless
+  ;; their depth is below its 0.
+  (add-hook 'post-self-insert-hook
+            #'typst-ts-electric-pair-open-newline-between-pairs-psif -50 t)
+  ;; Item commands (`typst-ts-editing-cycle') and indentation rules
+  ;; count columns in characters.
+  (setq-local indent-tabs-mode nil)
   (setq-local
    ;; &: math align
    ;; .: code field
@@ -911,12 +904,10 @@ typst tree sitter grammar (at least %s)!" (current-time-string min-time))
   ;; the tree: `treesit-major-mode-setup' sets them up from these.
   (setq-local treesit-thing-settings typst-ts-thing-settings)
 
-  ;; Outline
-  (if nil  ; (>= emacs-major-version 30)
-      ;; FIXME maybe it's a upstream bug. Circle top-level section will cycle all the content below
-      (setq treesit-outline-predicate (regexp-opt '("section" "source_file")))
-    (setq-local outline-regexp typst-ts-outline-regexp)
-    (setq-local outline-level #'typst-ts-outline-level))
+  ;; Outline (by regexp: `treesit-outline-predicate' on sections would
+  ;; make a top-level heading cycle all the content after it)
+  (setq-local outline-regexp typst-ts-outline-regexp)
+  (setq-local outline-level #'typst-ts-outline-level)
   (setq-local outline-heading-alist typst-ts-outline-heading-alist)
 
 
@@ -940,9 +931,8 @@ typst tree sitter grammar (at least %s)!" (current-time-string min-time))
 
   (setq-local font-lock-unfontify-region-function #'typst-ts-unfontify-region)
   (setq-local indent-line-function #'typst-ts-indent-line-function)
-  (add-hook 'typst-ts-mode-hook (lambda ()
-                                  (setq-local edit-indirect-guess-mode-function
-                                              #'typst-ts-edit-indirect--guess-mode)))
+  (setq-local edit-indirect-guess-mode-function
+              #'typst-ts-edit-indirect--guess-mode)
   (yank-media-handler "image/png" #'typst-ts-editing-yank-png))
 
 ;;;###autoload
