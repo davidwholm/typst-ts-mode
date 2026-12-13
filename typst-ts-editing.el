@@ -156,7 +156,8 @@ Up/down means moving the cell to another row while keeping the column index."
                      (when (= 0 row)
                        (user-error "Already on first row"))
                      (funcall select-cell (1- row) column))
-                 (when (= row amount-of-columns)
+                 (when (>= (1+ row) (ceiling (length grid-cells)
+                                             (float amount-of-columns)))
                    (user-error "Already on last row"))
                  (funcall select-cell (1+ row) column))))
             (_ (error "DIRECTION: %s is not one of: `right' `left', `up', `down'"
@@ -375,16 +376,13 @@ When there is no columns field or the semantic meaning makes no sense return 1."
           (setq column-number 1))))
      ((string= "group" columns-value-type)
       (setq column-number
-            ;; discard punctuation nodes
+            ;; the column sizes: named children, but comments
             (length
              (treesit-filter-child columns-value
                                    (lambda (n)
-                                     (let ((text (treesit-node-text n)))
-                                       ;; TODO: use a regex instead
-                                       (and (not (string= "," text))
-                                            (not (string= ":" text))
-                                            (not (string= "(" text))
-                                            (not (string= ")" text)))))))))
+                                     (not (equal (treesit-node-type n)
+                                                 "comment")))
+                                   t))))
      ;; when there is no columns field or the column value is a number with fraction
      (t (setq column-number 1)))
     column-number))
@@ -471,14 +469,18 @@ DIRECTION should be `up' or `down'."
     (seq-setq (previous current next numbered-p)
               (typst-ts-editing-item--with-siblings))
     (funcall bind)
-    (let ((current-begin (treesit-node-start current))
-          (current-end (treesit-node-end current))
-          (other-begin (treesit-node-start swap-with))
-          (other-end (treesit-node-end swap-with))
-          (column (current-column)))
+    (let* ((current-begin (treesit-node-start current))
+           (current-end (treesit-node-end current))
+           (other-begin (treesit-node-start swap-with))
+           (other-end (treesit-node-end swap-with))
+           (offset (- (point) current-begin)))
       (transpose-regions current-begin current-end
                          other-begin other-end)
-      (move-to-column column))))
+      ;; Point moves with the item.
+      (goto-char (+ (if (< other-begin current-begin)
+                        other-begin
+                      (- other-end (- current-end current-begin)))
+                    offset)))))
 
 (defun typst-ts-editing-item-up ()
   "Move the item at point up."
@@ -740,18 +742,11 @@ When there is no section it will insert a heading below point."
   "Calculate fill prefix."
   ;; see `do-auto-fill' function and `;; Choose a fill-prefix automatically.'
   ;; for default automatical fill-prefix finding algorithm
-  (let (fill-prefix)
-    ;; TODO: why is the variable bound and then returned?
-    (setq
-     fill-prefix
-     (catch 'fill-prefix
-       (cond
-        ;; for condition that there are closely aligned line above
-        ((typst-ts-core-parent-util-type
-          (typst-ts-core-get-parent-of-node-at-bol-nonwhite)
-          "item" t t)
-         (throw 'fill-prefix (fill-context-prefix (line-beginning-position) (line-end-position)))))))
-    fill-prefix))
+  ;; In an item, continue at the indentation of its text.
+  (when (typst-ts-core-parent-util-type
+         (typst-ts-core-get-parent-of-node-at-bol-nonwhite)
+         "item" t t)
+    (fill-context-prefix (line-beginning-position) (line-end-position))))
 
 (defun typst-ts-editing-auto-fill-function ()
   "Auto Fill Function for `auto-fill-mode'."
