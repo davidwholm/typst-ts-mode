@@ -210,7 +210,12 @@
    '((fraction "/" @font-lock-operator-face)
      (fac "!" @font-lock-operator-face)
      (attach ["^" "_"] @font-lock-operator-face)
-     (align) @font-lock-operator-face))
+     (align) @font-lock-operator-face)
+
+   :language 'typst
+   :feature 'math-standard  ; part 3
+   :override 'append
+   '((math) @typst-ts-math-face))
 
   "Font lock rules for `typst-ts-mode'.
 If you want to enable/disable specific font lock feature, please change

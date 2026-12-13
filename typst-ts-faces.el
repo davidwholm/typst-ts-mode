@@ -22,6 +22,9 @@
 
 ;;; Code:
 
+;; For `org-block', which `typst-ts-math-face' inherits.
+(require 'org-faces)
+
 (defgroup typst-ts-faces nil
   "Typst tree sitter faces."
   :prefix "typst-ts-faces"
@@ -251,6 +254,15 @@
 
 ;; Math Faces ===================================================================
 
+(defface typst-ts-math-face
+  '((t :inherit (font-lock-constant-face org-block)))
+  "Face added to all of math, under its other faces.
+By default math gets the color of math symbols and the background of
+Org blocks, as Org draws LaTeX fragments (with
+`org-highlight-latex-and-related' set to native).  Customize it to
+nil for no math color or background."
+  :group 'typst-ts-faces)
+
 (defface typst-ts-math-indicator-face
   '((t :inherit shadow))
   "Face for math indicator $."
@@ -282,6 +294,7 @@
       (t (,@font))))
   "Face used for the script chars ^ and _."
   :group 'typst-ts-faces)
+
 
 (provide 'typst-ts-faces)
 
