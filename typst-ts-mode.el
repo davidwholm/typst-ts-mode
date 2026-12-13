@@ -933,6 +933,11 @@ typst tree sitter grammar (at least %s)!" (current-time-string min-time))
 ;;;###autoload
 (add-to-list 'auto-mode-alist '("\\.typ\\'" . typst-ts-mode))
 
+;; Build the grammar this mode is written against when Emacs installs
+;; one (`treesit-install-language-grammar', `treesit-ensure-installed').
+(unless (member typst-ts-grammar-recipe treesit-language-source-alist)
+  (push typst-ts-grammar-recipe treesit-language-source-alist))
+
 
 (provide 'typst-ts-mode)
 

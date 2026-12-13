@@ -36,6 +36,13 @@ This variable is used in `typst-ts-check-grammar-version'."
   :type '(choice (string :tag "typst tree sitter grammar file location")
                  (const :tag "Don't enable grammar version check" nil)))
 
+(defconst typst-ts-grammar-recipe
+  '(typst "https://github.com/davidwholm/tree-sitter-typst" "local")
+  "Where to get the Typst grammar, as in `treesit-language-source-alist'.
+This fork of typst-ts-mode is written against the grammar on branch
+`local' of this fork of uben0's tree-sitter-typst, which parses what
+Typst accepts and some newer syntax (shebang, nested list items).")
+
 ;; `git log -n1 --date=raw` or `git log -n1 --format="%at"`
 (defvar typst-ts--grammar-minimum-version-timestamp 1713791627
   "Timestamp for the minimum supported typst tree sitter grammar version.")

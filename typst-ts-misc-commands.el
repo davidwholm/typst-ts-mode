@@ -23,6 +23,7 @@
 ;;; Code:
 
 (require 'treesit)
+(require 'typst-ts-variables)
 
 (defun typst-ts-mc-open-thing-function (thing type)
   "Open THING which is of TYPE.
@@ -45,8 +46,7 @@ When it is local it will open it inside Emacs (THING will be a relative link)."
   "Install Typst grammar."
   (interactive)
   (let ((treesit-language-source-alist
-         (cons '(typst "https://github.com/Ziqi-Yang/tree-sitter-typst")
-               treesit-language-source-alist)))
+         (cons typst-ts-grammar-recipe treesit-language-source-alist)))
     (treesit-install-language-grammar 'typst)))
 
 
