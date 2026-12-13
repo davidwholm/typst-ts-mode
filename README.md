@@ -8,6 +8,15 @@ Tree Sitter support for [Typst](https://github.com/typst/typst). Minimum Emacs v
 
 [Wiki](https://codeberg.org/meow_king/typst-ts-mode/wiki/)  
 
+## This fork
+
+A fork of [typst-ts-mode](https://codeberg.org/meow_king/typst-ts-mode), on
+branch `local`, with fixes (see the git log), written against the grammar on
+branch `local` of [this fork of uben0's grammar](https://github.com/davidwholm/tree-sitter-typst).
+It also has `typst-live-preview.el`: inline previews of math and figures,
+modelled on Org's `org-latex-preview` (`typst-live-preview-mode`,
+`typst-live-preview-edit`).  Its tests are in `test/`.
+
 ## Related Packages
 
 + [outline-indent-mode](https://sr.ht/~meow_king/outline-indent-mode/) Dynamic indentation based on outline
