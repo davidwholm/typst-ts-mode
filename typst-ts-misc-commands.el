@@ -55,10 +55,12 @@ When it is local it will open it inside Emacs (THING will be a relative link)."
 Require pandoc to be installed."
   (interactive)
 
-  ;; for simplicity
-  ;; TODO: suggest saving the buffer
   (unless buffer-file-name
     (user-error "You should save the file first!"))
+  ;; pandoc reads the file
+  (when (and (buffer-modified-p)
+             (y-or-n-p (format "Save %s first? " (buffer-name))))
+    (save-buffer))
 
   (when (equal (file-name-extension buffer-file-name) "md")
     (user-error "Couldn't operate on a Typst file with `md' as its extension!"))
@@ -95,22 +97,18 @@ Require pandoc to be installed."
 By default it will call `typst-ts-mc-open-thing-function'.
 Default behavior can be changed in `typst-ts-mc-open-function'."
   (interactive)
-  (let ((node (treesit-node-at (point)))
-        type thing)
-    (if (string= (treesit-node-type node) "url")
-        (funcall typst-ts-mc-open-function
-                 (treesit-node-text node)
-                 'url)
-      (setq node (treesit-node-parent node))
-      (setq type (treesit-node-type node))
-      ;; remove the quotes in "text"
-      (setq thing (substring (treesit-node-text node) 1 -1))
-      (if (and (string= type "string")
-               (file-exists-p thing))
-          (funcall typst-ts-mc-open-function
-                   thing
-                   'local)
-        (user-error "Not on an openable thing")))))
+  (let* ((node (treesit-node-at (point)))
+         (string (treesit-parent-until
+                  node (lambda (n) (equal (treesit-node-type n) "string")) t))
+         ;; remove the quotes in "text"
+         (file (and string
+                    (substring (treesit-node-text string t) 1 -1))))
+    (cond
+     ((equal (treesit-node-type node) "url")
+      (funcall typst-ts-mc-open-function (treesit-node-text node t) 'url))
+     ((and file (file-exists-p file))
+      (funcall typst-ts-mc-open-function file 'local))
+     (t (user-error "Not on an openable thing")))))
 
 (defun typst-ts-mc-insert-link ()
   "Insert a local relative file link."
