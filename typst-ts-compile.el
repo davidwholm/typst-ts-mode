@@ -100,51 +100,51 @@ Choosing current file unsets `typst-main-file'."
       (message "Updated main file in buffer only (not saved yet): %s"
                (or typst-main-file "current buffer"))))))
 
-(defun typst-ts-compile--compilation-finish-function (cur-buffer)
-  "Compilation finish function.
-For `typst-ts-compile-after-compilation-hook' and
-`compilation-finish-functions'.  CUR-BUFFER: original typst buffer, in case
-user set `display-buffer-alist' option for compilation buffer to switch to
-compilation buffer before compilation."
+(defun typst-ts-compile--compilation-finish-function (cur-buffer preview)
+  "Return a function for `compilation-finish-functions'.
+It hides the compilation buffer if the compilation succeeded and
+`typst-ts-compile-hide-compilation-buffer-if-success' says so, runs
+`typst-ts-compile-after-compilation-hook' in CUR-BUFFER, the Typst
+buffer, and then previews its output when PREVIEW is non-nil and the
+compilation succeeded."
   (lambda (compilation-buffer msg)
-    (when (and
-           typst-ts-compile-hide-compilation-buffer-if-success
-           (string-match-p "finished" (string-trim msg)))
-      (delete-windows-on compilation-buffer)
-      (message "Execute typst compile successfully."))
-    (unwind-protect
+    (let ((success (string-match-p "\\`finished" (string-trim msg))))
+      (when (and success typst-ts-compile-hide-compilation-buffer-if-success)
+        (delete-windows-on compilation-buffer)
+        (message "Execute typst compile successfully."))
+      (when (buffer-live-p cur-buffer)
         (with-current-buffer cur-buffer
-          (run-hook-with-args 'typst-ts-compile-after-compilation-hook compilation-buffer msg))
-      (remove-hook 'compilation-finish-functions
-                   (typst-ts-compile--compilation-finish-function cur-buffer)))))
+          (run-hook-with-args 'typst-ts-compile-after-compilation-hook
+                              compilation-buffer msg)
+          (when (and preview success)
+            (typst-ts-preview cur-buffer)))))))
 
 (defun typst-ts-compile (&optional preview)
   "Compile current typst file.
 When using a prefix argument or the optional argument PREVIEW,
- preview the document after compilation."
+ preview the document after a successful compilation."
   (interactive "P")
-  (when preview
-    (add-hook 'compilation-finish-functions
-              (typst-ts-compile-and-preview--compilation-finish-function
-               (current-buffer))))
-  (run-hooks 'typst-ts-compile-before-compilation-hook)
-
-  ;; The reason to take such a awkward solution is that `compilation-finish-functions'
-  ;; should be a global variable and also its functions. It doesn't work if we
-  ;; define them inside a let binding.
-  (add-hook 'compilation-finish-functions
-            (typst-ts-compile--compilation-finish-function (current-buffer)))
   (unless (buffer-file-name)
     (user-error "Current buffer is not visiting a file"))
+  (run-hooks 'typst-ts-compile-before-compilation-hook)
   (and-let* ((target-file (typst-ts-compile-get-target-file-argument))
-             (result-file (typst-ts-compile-get-result-pdf-filename)))
-    (compile
-     (format "%s compile %s %s %s"
-             typst-ts-compile-executable-location
-             (shell-quote-argument target-file)
-             (shell-quote-argument result-file)
-             (mapconcat #'identity (append typst-ts-common-options typst-ts-compile-options) " "))
-     'typst-ts-compilation-mode)))
+             (result-file (typst-ts-compile-get-result-pdf-filename))
+             (cur-buffer (current-buffer))
+             (compilation-buffer
+              (compile
+               (format "%s compile %s %s %s"
+                       typst-ts-compile-executable-location
+                       (shell-quote-argument target-file)
+                       (shell-quote-argument result-file)
+                       (mapconcat #'identity (append typst-ts-common-options typst-ts-compile-options) " "))
+               'typst-ts-compilation-mode)))
+    ;; Locally in the compilation buffer, so it runs for this
+    ;; compilation only.
+    (with-current-buffer compilation-buffer
+      (add-hook 'compilation-finish-functions
+                (typst-ts-compile--compilation-finish-function
+                 cur-buffer preview)
+                nil t))))
 
 
 (defun typst-ts-compile-get-result-pdf-filename (&optional buffer check)
@@ -165,21 +165,9 @@ no compiled pdf file when CHECK is non-nil."
            res))))
 
 
-(defun typst-ts-compile-and-preview--compilation-finish-function (cur-buffer)
-  "For `typst-ts-compile-and-preview' and `compilation-finish-functions'.
-CUR-BUFFER: original typst buffer, in case user set
-`display-buffer-alist' option for compilation buffer to switch to compilation
-buffer before compilation."
-  (lambda (_b _msg)
-    (unwind-protect
-        (typst-ts-preview cur-buffer)
-      (remove-hook 'compilation-finish-functions
-                   (typst-ts-compile-and-preview--compilation-finish-function cur-buffer)))))
-
 ;;;###autoload
 (defun typst-ts-compile-and-preview ()
-  "Compile & Preview.
-Assuming the compile output file name is in default style."
+  "Compile, and preview the output if the compilation succeeded."
   (interactive)
   (typst-ts-compile t))
 
