@@ -164,40 +164,51 @@ OPERATION follows `add-variable-watcher'."
                         #'typst-ts-watch--main-file-variable-watcher))
 
 
+(defconst typst-ts-watch--status-regexp
+  (rx bol "[" (+ (not (any "]\n"))) "] compiled "
+      (group (or "successfully" "with warnings" "with errors"))
+      (* not-newline))
+  "Regexp for the line `typst watch' prints when a compilation ends.")
+
 (defun typst-ts-watch--process-filter (proc output)
   "Filter the `typst watch' process output.
-Only error will be transported to the process buffer.
+Show the outcome of the last compilation in the process buffer: its
+status line, and the errors and warnings after it.  Display the
+buffer when there are errors, and close its window when there are
+none, see `typst-ts-watch-auto-display-compilation-error'.
 See `(info \"(elisp) Filter Functions\")'.
 PROC: process; OUTPUT: new output from PROC."
-  (when (buffer-live-p (process-buffer proc))
-    (with-current-buffer (process-buffer proc)
-      (let ((window (get-buffer-window))
-            (re (rx bol "error:" (+ not-newline) "\n" (+ blank) "┌─ "
-                    (+ not-newline) ":"  ; file
-                    (+ num) ":"  ; start-line
-                    (+ num) "\n"  ; start-col
-                    (+ (+ (or blank num)) (or "│" "=") (* not-newline) "\n")))
-            (next-match-start-pos 0)
-            res-output)
-        (while (string-match re output next-match-start-pos)
-          (setq res-output (concat
-                            res-output
-                            (when res-output "\n")
-                            (substring output (match-beginning 0) (match-end 0)))
-                next-match-start-pos (match-end 0)))
-        ;; Insert the Error text
-        (if (not res-output)
-            (progn
-              (let ((inhibit-read-only t))
-                (insert "Compiled with no errors."))
-              (when (and typst-ts-watch-auto-display-compilation-error window)
-                (delete-window window)))
+  (let* ((pending (concat (process-get proc 'typst-ts-watch-pending) output))
+         (status-start
+          (save-match-data
+            (let ((pos 0) last)
+              (while (string-match typst-ts-watch--status-regexp pending pos)
+                (setq last (match-beginning 0)
+                      pos (match-end 0)))
+              last))))
+    ;; Keep the output from the last status line on: diagnostics after it
+    ;; may arrive in later chunks.
+    (process-put proc 'typst-ts-watch-pending
+                 (if status-start (substring pending status-start) pending))
+    (when (and status-start (buffer-live-p (process-buffer proc)))
+      (let* ((result (substring pending status-start))
+             ;; Up to the header of the next compilation.
+             (result (car (split-string result "^watching ")))
+             (errors (save-match-data
+                       (string-match typst-ts-watch--status-regexp result)
+                       (equal (match-string 1 result) "with errors"))))
+        (with-current-buffer (process-buffer proc)
           (let ((inhibit-read-only t))
-            (insert res-output))
-          (goto-char (point-min))
-          (when typst-ts-watch-auto-display-compilation-error
-            (typst-ts-watch-display-buffer
-             (process-get proc 'typst-ts-watch-session-key))))))))
+            (erase-buffer)
+            (insert (or (process-get proc 'typst-ts-watch-header) "")
+                    (string-trim-right result) "\n")
+            (goto-char (point-min))))
+        (when typst-ts-watch-auto-display-compilation-error
+          (if errors
+              (typst-ts-watch-display-buffer
+               (process-get proc 'typst-ts-watch-session-key))
+            (when-let* ((window (get-buffer-window (process-buffer proc))))
+              (delete-window window))))))))
 
 ;;;###autoload
 (defun typst-ts-watch-display-buffer (&optional session-key)
@@ -245,6 +256,8 @@ PROC: process; OUTPUT: new output from PROC."
                cmd))
         (set-process-query-on-exit-flag process nil)
         (process-put process 'typst-ts-watch-session-key session-key)
+        (process-put process 'typst-ts-watch-header
+                     (concat (mapconcat #'identity cmd " ") "\n\n"))
         (set-process-filter process #'typst-ts-watch--process-filter)
         (set-process-sentinel process (typst-ts-watch--process-sentinel session-key))
         (puthash session-key
