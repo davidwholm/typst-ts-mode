@@ -240,6 +240,16 @@
   "Face for label."
   :group 'typst-ts-faces)
 
+(defface typst-ts-markup-label-indicator-face
+  '((t :inherit shadow))
+  "Face for the < and > around a label."
+  :group 'typst-ts-faces)
+
+(defface typst-ts-markup-reference-indicator-face
+  '((t :inherit typst-ts-markup-reference-face))
+  "Face for the @ of a reference."
+  :group 'typst-ts-faces)
+
 (defface typst-ts-markup-reference-face
   '((t :inherit homoglyph))
   "Face for reference."

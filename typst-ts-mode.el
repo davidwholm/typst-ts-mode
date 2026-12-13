@@ -123,7 +123,7 @@ does not use it for text it has already propertized.  For
    ;; e.g. @CitationKey[p.~7]
    :language 'typst
    :feature 'markup-basic  ; part 1
-   '((ref) @typst-ts-markup-reference-face)
+   '((ref "@" @typst-ts-markup-reference-indicator-face) @typst-ts--fontify-ref)
 
    :language 'typst
    :feature 'common
@@ -174,8 +174,9 @@ does not use it for text it has already propertized.  For
             '((blob) @typst-ts-highlight-raw-block-fn)
           '((blob) @typst-ts-markup-rawblock-blob-face))
       "```" @typst-ts-markup-rawblock-indicator-face)
-     (label) @typst-ts-markup-label-face  ; TODO more precise highlight (upstream)
-     )
+     (label "<" @typst-ts-markup-label-indicator-face
+            ">" @typst-ts-markup-label-indicator-face)
+     (label) @typst-ts--fontify-label)
 
    :language 'typst
    :feature 'markup-standard
@@ -310,6 +311,25 @@ NODE: see `treesit-font-lock-rules'."
     (add-face-text-property
      ns ne
      face)))
+
+(defun typst-ts--fontify-label (node override start end)
+  "Fontify the name of label NODE, between its < and >.
+The grammar has no node for the name.  OVERRIDE, START and END are
+as in `treesit-font-lock-rules'."
+  (treesit-fontify-with-override
+   (1+ (treesit-node-start node)) (1- (treesit-node-end node))
+   'typst-ts-markup-label-face override start end))
+
+(defun typst-ts--fontify-ref (node override start end)
+  "Fontify the label of reference NODE, from after its @ to its supplement.
+The grammar has no node for the label.  OVERRIDE, START and END are
+as in `treesit-font-lock-rules'."
+  (let ((content (car (treesit-filter-child
+                       node (lambda (n) (equal (treesit-node-type n) "content"))))))
+    (treesit-fontify-with-override
+     (1+ (treesit-node-start node))
+     (if content (treesit-node-start content) (treesit-node-end node))
+     'typst-ts-markup-reference-face override start end)))
 
 (defun typst-ts-highlight-raw-block-fn (blob-node _override _start _end)
   "A function used in function `typst-ts-font-lock-rules'.
