@@ -358,27 +358,12 @@ that the whole of #f(x)[y] is one sexp in markup)."
                      '("(" "[" "{" "$" "\"" "*" "_" "`" "<"))
              (> (treesit-node-child-count node) 1)))))
 
-(defun typst-ts--bare-bracket-p (node)
-  "Return non-nil if NODE is a bracket of math call arguments.
-In math, f(a, b) has no node around its arguments: the brackets are
-children of the call, so the tree has no list there.  Sexp motion
-from such a bracket uses the syntax table, which pairs it.  (The
-grammar wraps some of these brackets in a node of the same type.)"
-  (let ((type (treesit-node-type node))
-        (parent (treesit-node-parent node)))
-    (while (and parent (equal (treesit-node-type parent) type))
-      (setq parent (treesit-node-parent parent)))
-    (and (member type '("(" ")" "[" "]" "{" "}"))
-         parent
-         (member (treesit-node-type parent) '("call" "apply")))))
-
 (defvar typst-ts-thing-settings
   `((typst
      (sexp (not ,(rx bos (or "source_file" "formula" "parbreak"
                              "section" "content" "linebreak" "space")
                      eos)))
      (list typst-ts--list-node-p)
-     (sexp-default typst-ts--bare-bracket-p)
      (text ,(rx bos (or "text" "comment" "blob") eos))))
   "`treesit-thing-settings' for `typst-ts-mode'.
 Lists are the delimited nodes (`typst-ts--list-node-p'), so they
@@ -420,27 +405,22 @@ NODE, PARENT and BOL see `treesit-simple-indent-rules'."
 ;; leave at the indentation of the line before or at column 0.
 
 (defun typst-ts-indent--math-call (node parent bol)
-  "Return the math call whose arguments the line at BOL is part of.
-NODE and PARENT are as in `treesit-simple-indent-rules'.  Math calls
-like cases(...) have no node around their arguments, so the
-container rules miss them."
+  "Return the arguments of the math call the line at BOL is part of.
+That is the group of a call like cases(...), when it starts on an
+earlier line.  NODE and PARENT are as in `treesit-simple-indent-rules'."
   (let ((n (or node parent))
         found)
-    (when (and (null node) parent
-               (equal (treesit-node-type parent) "call")
-               (< (treesit-node-start parent) bol))
-      (setq found parent))
     (while (and n (not found))
-      (let ((p (treesit-node-parent n)))
-        (cond
-         ((or (null p) (member (treesit-node-type n) '("math" "code")))
-          (setq n nil))
-         ((and (equal (treesit-node-type p) "call")
-               (not (equal (treesit-node-field-name n) "item"))
-               (< (treesit-node-start p) bol))
-          (setq found p))
-         (t (setq n p)))))
-    ;; Only calls in math: code calls have their own container nodes.
+      (cond
+       ((member (treesit-node-type n) '("math" "code"))
+        (setq n nil))
+       ((and (not (treesit-node-eq n node))
+             (equal (treesit-node-type n) "group")
+             (equal (treesit-node-type (treesit-node-parent n)) "call")
+             (< (treesit-node-start n) bol))
+        (setq found n))
+       (t (setq n (treesit-node-parent n)))))
+    ;; Only calls in math: code calls are indented as other groups.
     (and found
          (equal (treesit-node-type
                  (treesit-parent-until
@@ -449,20 +429,19 @@ container rules miss them."
                 "math")
          found)))
 
-(defun typst-ts-indent--math-call-first-arg (call)
-  "Return the first argument of CALL if it is on the line of its \"(\"."
-  (when-let* ((open (cl-find "(" (treesit-node-children call)
-                             :key #'treesit-node-type :test #'equal))
+(defun typst-ts-indent--math-call-first-arg (args)
+  "Return the first argument in ARGS if it is on the line of its \"(\"."
+  (when-let* ((open (treesit-node-child args 0))
               (arg (treesit-node-next-sibling open))
               ((not (equal (treesit-node-type arg) ")"))))
     (and (= (line-number-at-pos (treesit-node-start open))
             (line-number-at-pos (treesit-node-start arg)))
          arg)))
 
-(defun typst-ts-indent--math-call-closing-p (node call)
-  "Return non-nil if NODE is the closing parenthesis of CALL."
+(defun typst-ts-indent--math-call-closing-p (node args)
+  "Return non-nil if NODE is the closing parenthesis of ARGS."
   (and node (equal (treesit-node-type node) ")")
-       (treesit-node-eq (treesit-node-parent node) call)))
+       (treesit-node-eq (treesit-node-parent node) args)))
 
 (defun typst-ts-indent--math-call-anchor (node parent bol)
   "Return the anchor for a line in the arguments of a math call.
