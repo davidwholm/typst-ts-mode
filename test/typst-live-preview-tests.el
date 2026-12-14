@@ -689,5 +689,88 @@ The face that colored the last image must not be put on the text."
                    (let ((typst-live-preview-block-padding nil))
                      (typst-live-preview--hash "" "$x$" "bg" 11))))))
 
+;;;; Front ends
+;;
+;; A host buffer holds Typst between "{{" and "}}".  Its Typst parser
+;; is restricted to those ranges and has a tag, so the default parser
+;; function does not find it: only the front-end variables do.
+
+(defconst tlp-test--host-text
+  "Prose costs $5.\n{{#let a = 1\n}}Inline {{$x^2$}} and\n{{$ a + b $}}\n"
+  "Host buffer text; the Typst ranges are between \"{{\" and \"}}\".")
+
+(defun tlp-test--host-setup ()
+  "Make the current buffer a host with a restricted Typst parser.
+Return the parser."
+  (let ((parser (treesit-parser-create 'typst nil t 'tlp-test-host))
+        ranges)
+    (save-excursion
+      (goto-char (point-min))
+      (while (re-search-forward "{{\\(\\(?:.\\|\n\\)*?\\)}}" nil t)
+        (push (cons (match-beginning 1) (match-end 1)) ranges)))
+    (treesit-parser-set-included-ranges parser (nreverse ranges))
+    (setq-local typst-live-preview-parser-function (lambda () parser))
+    parser))
+
+(defun tlp-test--host-pos (string &optional offset)
+  "Return the position of STRING in the buffer, plus OFFSET."
+  (save-excursion
+    (goto-char (point-min))
+    (+ (search-forward string) (- (length string)) (or offset 0))))
+
+(ert-deftest typst-live-preview-frontend-fragments ()
+  (skip-unless (tlp-test--grammar-p))
+  (with-temp-buffer
+    (insert tlp-test--host-text)
+    (tlp-test--host-setup)
+    ;; Only the math in the ranges is found; "$5" is prose.
+    (should (equal (mapcar (lambda (n) (treesit-node-text n t))
+                           (typst-live-preview-collect-fragments))
+                   '("$x^2$" "$ a + b $")))
+    (should-not (typst-live-preview-fragment-at (tlp-test--host-pos "$5" 1)))
+    (should-not (typst-live-preview-fragment-at (tlp-test--host-pos "Inline")))
+    (should (equal (treesit-node-text
+                    (typst-live-preview-fragment-at (tlp-test--host-pos "x^2" 1))
+                    t)
+                   "$x^2$"))
+    ;; Whitespace inside display math belongs to it.
+    (should (equal (treesit-node-text
+                    (typst-live-preview-fragment-at (tlp-test--host-pos "$ a" 1))
+                    t)
+                   "$ a + b $"))
+    ;; The statements in the ranges form the preamble.
+    (should (string-search "#let a = 1" (typst-live-preview-buffer-preamble)))))
+
+(ert-deftest typst-live-preview-frontend-functions ()
+  (skip-unless (tlp-test--grammar-p))
+  (with-temp-buffer
+    (insert tlp-test--host-text)
+    ;; Without a parser there is nothing to preview.
+    (let ((typst-live-preview-on-start nil))
+      (typst-live-preview-mode 1)
+      (should-not typst-live-preview-mode)
+      (should-error (typst-live-preview 'buffer) :type 'user-error)
+      (tlp-test--host-setup)
+      (typst-live-preview-mode 1)
+      (should typst-live-preview-mode)
+      (typst-live-preview-mode -1))
+    (setq-local typst-live-preview-section-function (lambda () (cons 3 7)))
+    (should (equal (typst-live-preview--section-bounds) '(3 . 7)))
+    (setq-local typst-live-preview-preamble-function (lambda () "#let b = 2"))
+    (should (equal (typst-live-preview-buffer-preamble) "#let b = 2"))))
+
+(ert-deftest typst-live-preview-frontend-render ()
+  (tlp-test--with-file nil tlp-test--host-text
+    (mapc #'treesit-parser-delete (treesit-parser-list))
+    (text-mode)
+    (tlp-test--host-setup)
+    (tlp-test--render-all)
+    (let ((ovs (tlp-test--overlays)))
+      (should (equal (mapcar #'tlp-test--text ovs) '("$x^2$" "$ a + b $")))
+      ;; "a" is defined in the preamble, so both rendered.
+      (dolist (ov ovs)
+        (should-not (overlay-get ov 'help-echo))
+        (should (eq (car (overlay-get ov 'display)) 'image))))))
+
 (provide 'typst-live-preview-tests)
 ;;; typst-live-preview-tests.el ends here

@@ -23,6 +23,9 @@
 ;; `typst-live-preview-place' places previews in any buffer, and
 ;; `typst-live-preview-edit' edits a fragment in a buffer of its own.
 ;;
+;; Other major modes can hold previewable Typst too, through a Typst
+;; parser restricted to parts of the buffer: see "Front ends" below.
+;;
 ;; The minor mode `typst-live-preview-mode' makes previews interactive,
 ;; like `org-latex-preview-mode': the source of a preview shows while
 ;; point is inside it, edited fragments are regenerated when point
@@ -293,6 +296,66 @@ Images produced for such requests go to the live cache.")
   "Cached output of `typst --version'.")
 
 
+;;;; Front ends
+;;
+;; Fragments are found with a Typst tree-sitter parser, but that
+;; parser need not cover the whole buffer.  A front end is a major
+;; mode that holds Typst in some parts of its buffers, such as Org
+;; with Typst math: it creates a Typst parser restricted to those
+;; parts with `treesit-parser-set-included-ranges', and sets the
+;; variables below in its buffers.  Tree-sitter parses the included
+;; ranges, joined in buffer order, as one Typst document, so the
+;; statements before a fragment form its preamble as in a .typ file.
+;;
+;; The defaults are the front end for `typst-ts-mode' buffers, where
+;; a Typst parser covers the whole buffer.
+
+(defvar-local typst-live-preview-parser-function
+    #'typst-live-preview-default-parser
+  "Function returning the Typst parser of the current buffer, or nil.
+It is called with no arguments, often, so it should be cheap.  A
+front end whose parser covers parts of the buffer should bring the
+parser's ranges up to date before returning it.")
+
+(defvar-local typst-live-preview-section-function
+    #'typst-live-preview-default-section
+  "Function returning the section at point as (BEG . END).
+It is called with no arguments.  It decides what the section
+commands of `typst-live-preview' act on.")
+
+(defvar-local typst-live-preview-preamble-function
+    #'typst-live-preview-default-preamble
+  "Function returning the Typst preamble of the current buffer.
+It is called with no arguments, in the buffer the fragments come
+from.  The preamble is Typst source evaluated before all fragments.")
+
+(defun typst-live-preview-default-parser ()
+  "Return the first Typst tree-sitter parser of the current buffer, or nil."
+  (car (treesit-parser-list nil 'typst)))
+
+(defun typst-live-preview--parser ()
+  "Return the Typst parser of the current buffer's fragments, or nil."
+  (funcall typst-live-preview-parser-function))
+
+(defun typst-live-preview--root-node ()
+  "Return the root node of the Typst parser, or nil."
+  (when-let* ((parser (typst-live-preview--parser)))
+    (treesit-parser-root-node parser)))
+
+(defun typst-live-preview--node-at (pos)
+  "Return the Typst leaf node at POS, or the smallest node around POS.
+`treesit-node-at' returns the node after POS when POS is in
+whitespace, which, outside the ranges of a restricted parser, can
+be a fragment far from POS.  Such a node does not count; the
+smallest node spanning POS is returned instead.  Return nil if the
+buffer has no Typst parser."
+  (when-let* ((parser (typst-live-preview--parser))
+              (node (treesit-node-at pos parser)))
+    (if (<= (treesit-node-start node) pos (treesit-node-end node))
+        node
+      (treesit-node-on pos pos parser))))
+
+
 ;;;; Fragments, via tree-sitter
 ;;
 ;; A fragment is a `math' node, or a markup-level `code' node calling
@@ -364,7 +427,7 @@ opening and before the closing dollar sign."
 
 (defun typst-live-preview-collect-fragments (&optional beg end)
   "Return the previewable fragment nodes between BEG and END, in order."
-  (when-let* ((root (treesit-buffer-root-node 'typst)))
+  (when-let* ((root (typst-live-preview--root-node)))
     (cl-remove-if-not
      #'typst-live-preview--valid-fragment-p
      (treesit-query-capture root '([(math) (code)] @f) beg end t))))
@@ -373,10 +436,10 @@ opening and before the closing dollar sign."
   "Return the outermost fragment node at POS (default point), or nil.
 A position right after the end of a fragment also counts."
   (let ((pos (or pos (point))))
-    (or (typst-live-preview--outermost-fragment (treesit-node-at pos 'typst))
+    (or (typst-live-preview--outermost-fragment (typst-live-preview--node-at pos))
         (and (> pos (point-min))
              (when-let* ((node (typst-live-preview--outermost-fragment
-                                (treesit-node-at (1- pos) 'typst))))
+                                (typst-live-preview--node-at (1- pos)))))
                (and (= (treesit-node-end node) pos) node))))))
 
 (defun typst-live-preview--node-entry (node)
@@ -385,9 +448,14 @@ A position right after the end of a fragment also counts."
         (treesit-node-text node t)))
 
 (defun typst-live-preview--section-bounds ()
+  "Return (BEG . END) of the section at point.
+See `typst-live-preview-section-function'."
+  (funcall typst-live-preview-section-function))
+
+(defun typst-live-preview-default-section ()
   "Return (BEG . END) of the innermost section at point, or the buffer."
   (if-let* ((node (treesit-parent-until
-                   (treesit-node-at (point) 'typst)
+                   (typst-live-preview--node-at (point))
                    (lambda (n) (equal (treesit-node-type n) "section"))
                    t)))
       (cons (treesit-node-start node) (treesit-node-end node))
@@ -470,7 +538,7 @@ DIR; both may be nil, in which case the text is left alone."
 (defun typst-live-preview--buffer-statements (dir root)
   "Return the preamble statements of the current buffer as a string.
 DIR and ROOT are as in `typst-live-preview--statement-text'."
-  (when-let* ((tree (treesit-buffer-root-node 'typst)))
+  (when-let* ((tree (typst-live-preview--root-node)))
     (mapconcat (lambda (node)
                  (concat (typst-live-preview--statement-text node dir root) "\n"))
                (cl-remove-if-not
@@ -497,14 +565,23 @@ DIR and ROOT are as in `typst-live-preview--statement-text'."
         preamble))))
 
 (defun typst-live-preview-buffer-preamble ()
-  "Return the Typst preamble for the fragments of the current buffer."
+  "Return the Typst preamble for the fragments of the current buffer.
+It comes from `typst-live-preview-preamble-function' in the buffer
+the fragments come from."
   (with-current-buffer (typst-live-preview--source-buffer)
-    (let ((root (typst-live-preview--root))
-          (dir (and buffer-file-name (file-name-directory buffer-file-name)))
-          (main (typst-live-preview--main-file)))
-      (concat (and main (typst-live-preview--file-statements main root))
-              (typst-live-preview--buffer-statements dir root)
-              typst-live-preview-preamble))))
+    (funcall typst-live-preview-preamble-function)))
+
+(defun typst-live-preview-default-preamble ()
+  "Return the preamble of a Typst buffer and its main file.
+That is the preamble statements of the main file (see
+`typst-main-file') and of the buffer, followed by
+`typst-live-preview-preamble'."
+  (let ((root (typst-live-preview--root))
+        (dir (and buffer-file-name (file-name-directory buffer-file-name)))
+        (main (typst-live-preview--main-file)))
+    (concat (and main (typst-live-preview--file-statements main root))
+            (typst-live-preview--buffer-statements dir root)
+            typst-live-preview-preamble)))
 
 (defun typst-live-preview--overrides (font-size)
   "Return the Typst source that sets up preview pages at FONT-SIZE pt.
@@ -555,7 +632,7 @@ which `typst-live-preview--read-svg' measures and removes."
 
 (defun typst-live-preview--equation-starts ()
   "Return the start positions of the display equations, in order."
-  (when-let* ((root (treesit-buffer-root-node 'typst)))
+  (when-let* ((root (typst-live-preview--root-node)))
     (mapcar #'treesit-node-start
             (cl-remove-if-not
              (lambda (node)
@@ -572,7 +649,7 @@ STARTS is from `typst-live-preview--equation-starts'."
 
 (defun typst-live-preview--renumber (&optional from)
   "Re-render the previewed equations after FROM whose number changed."
-  (when (and typst-live-preview--numbered (treesit-parser-list nil 'typst))
+  (when (and typst-live-preview--numbered (typst-live-preview--parser))
     (let ((starts (typst-live-preview--equation-starts))
           nodes)
       (dolist (ov (overlays-in (or from (point-min)) (point-max)))
@@ -984,7 +1061,7 @@ starting with \"#\".
 PREAMBLE is Typst source evaluated before the fragments; it
 defaults to `typst-live-preview-buffer-preamble' in tree-sitter
 Typst buffers, and to `typst-live-preview-preamble' elsewhere."
-  (let* ((ts (treesit-parser-list nil 'typst))
+  (let* ((ts (typst-live-preview--parser))
          (preamble (or preamble
                        (if ts
                            (typst-live-preview-buffer-preamble)
@@ -1729,7 +1806,7 @@ the last preview stays visible, and images go to the live cache."
     (with-current-buffer buf
       (let* ((start (overlay-start ov))
              (node (typst-live-preview--outermost-fragment
-                    (treesit-node-at start 'typst))))
+                    (typst-live-preview--node-at start))))
         ;; The fragment must still start at the overlay, give or take
         ;; a retyped opening "$" (inserted just before the overlay,
         ;; which is front-advance).  Otherwise a deleted "$" has
@@ -1810,7 +1887,7 @@ Afterwards, re-render the equations whose number changed."
           nodes)
       (set-marker (car p) nil)
       (set-marker (cdr p) nil)
-      (when (and beg end (treesit-parser-list nil 'typst))
+      (when (and beg end (typst-live-preview--parser))
         ;; A preview that spanned the change may have swallowed other
         ;; fragments (as after deleting a "$"), so look at all of it.
         (dolist (o (overlays-in (max (point-min) (1- beg))
@@ -2106,7 +2183,7 @@ the mode is enabled."
       (set-marker (car p) nil)
       (set-marker (cdr p) nil)
       (setq typst-live-preview--pending nil)))
-   ((not (treesit-parser-list nil 'typst))
+   ((not (typst-live-preview--parser))
     (setq typst-live-preview-mode nil)
     (message "typst-live-preview-mode needs a Typst tree-sitter parser"))
    (t
@@ -2179,7 +2256,7 @@ Interactively, MODE comes from the prefix argument:
 - \\[universal-argument] \\[universal-argument]: buffer
 - \\[universal-argument] \\[universal-argument] \\[universal-argument]: clear-buffer"
   (interactive "P")
-  (unless (treesit-parser-list nil 'typst)
+  (unless (typst-live-preview--parser)
     (user-error "No Typst tree-sitter parser in this buffer"))
   (when (and (display-graphic-p) (image-type-available-p 'svg))
     (let (node)
@@ -2370,7 +2447,7 @@ between them, or nil if there is none to show."
               (delete-region beg end)
               (insert text)
               (setq end (point))))
-          (when (and commit (treesit-parser-list nil 'typst)
+          (when (and commit (typst-live-preview--parser)
                      (display-graphic-p))
             (typst-live-preview--place-from-nodes
              (typst-live-preview-collect-fragments beg end))
