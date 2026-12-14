@@ -151,8 +151,10 @@ nil means never."
 (defcustom typst-live-preview-code-functions '("figure" "table")
   "Functions whose markup-level calls are previewed as blocks.
 Each entry is matched against the called name, such as \"figure\"
-for \"#figure(...)\" or \"cetz.canvas\" for \"#cetz.canvas(...)\"."
-  :type '(repeat string))
+for \"#figure(...)\" or \"cetz.canvas\" for \"#cetz.canvas(...)\".
+t means all functions."
+  :type '(choice (const :tag "All functions" t)
+                 (repeat string)))
 
 (defcustom typst-live-preview-block-width nil
   "Page width for code fragment previews, as Typst source.
@@ -307,6 +309,12 @@ Images produced for such requests go to the live cache.")
 ;; ranges, joined in buffer order, as one Typst document, so the
 ;; statements before a fragment form its preamble as in a .typ file.
 ;;
+;; A fragment is described by an entry (BEG END VALUE INVALID): its
+;; bounds in the buffer, its Typst source, and whether it does not
+;; parse.  Math VALUEs keep their dollar signs, and code VALUEs start
+;; with "#".  A front end can add fragments that are not single nodes,
+;; such as whole blocks of Typst, through the fragment functions.
+;;
 ;; The defaults are the front end for `typst-ts-mode' buffers, where
 ;; a Typst parser covers the whole buffer.
 
@@ -316,6 +324,20 @@ Images produced for such requests go to the live cache.")
 It is called with no arguments, often, so it should be cheap.  A
 front end whose parser covers parts of the buffer should bring the
 parser's ranges up to date before returning it.")
+
+(defvar-local typst-live-preview-fragments-function
+    #'typst-live-preview-default-fragments
+  "Function returning the previewable fragments between BEG and END.
+It is called with BEG and END, either of which may be nil for the
+start or end of the buffer, and returns a list of entries (BEG END
+VALUE INVALID) in buffer order, without invalid or empty fragments.")
+
+(defvar-local typst-live-preview-fragment-at-function
+    #'typst-live-preview-default-fragment-at
+  "Function returning the entry of the fragment at POS, or nil.
+It is called with POS.  A position right after the end of a
+fragment also counts.  The fragment may be invalid, in which case
+the INVALID element of the entry is non-nil.")
 
 (defvar-local typst-live-preview-section-function
     #'typst-live-preview-default-section
@@ -381,7 +403,9 @@ buffer has no Typst parser."
        (when-let* ((call (treesit-node-child node 0 t))
                    ((equal (treesit-node-type call) "call"))
                    (item (treesit-node-child-by-field-name call "item")))
-         (member (treesit-node-text item t) typst-live-preview-code-functions))
+         (or (eq typst-live-preview-code-functions t)
+             (member (treesit-node-text item t)
+                     typst-live-preview-code-functions)))
        (typst-live-preview--markup-level-p node)))
 
 (defun typst-live-preview--fragment-node-p (node)
@@ -425,14 +449,20 @@ opening and before the closing dollar sign."
        (not (treesit-parent-until node #'typst-live-preview--fragment-node-p))
        (not (typst-live-preview--empty-p (treesit-node-text node t)))))
 
-(defun typst-live-preview-collect-fragments (&optional beg end)
+(defun typst-live-preview--node-entry (node)
+  "Return the entry (BEG END VALUE INVALID) of the fragment NODE."
+  (list (treesit-node-start node) (treesit-node-end node)
+        (treesit-node-text node t)
+        (treesit-node-check node 'has-error)))
+
+(defun typst-live-preview-fragment-nodes (&optional beg end)
   "Return the previewable fragment nodes between BEG and END, in order."
   (when-let* ((root (typst-live-preview--root-node)))
     (cl-remove-if-not
      #'typst-live-preview--valid-fragment-p
      (treesit-query-capture root '([(math) (code)] @f) beg end t))))
 
-(defun typst-live-preview-fragment-at (&optional pos)
+(defun typst-live-preview-fragment-node-at (&optional pos)
   "Return the outermost fragment node at POS (default point), or nil.
 A position right after the end of a fragment also counts."
   (let ((pos (or pos (point))))
@@ -442,10 +472,25 @@ A position right after the end of a fragment also counts."
                                 (typst-live-preview--node-at (1- pos)))))
                (and (= (treesit-node-end node) pos) node))))))
 
-(defun typst-live-preview--node-entry (node)
-  "Return the (BEG END VALUE) entry for fragment NODE."
-  (list (treesit-node-start node) (treesit-node-end node)
-        (treesit-node-text node t)))
+(defun typst-live-preview-default-fragments (beg end)
+  "Return the entries of the previewable fragment nodes between BEG and END."
+  (mapcar #'typst-live-preview--node-entry
+          (typst-live-preview-fragment-nodes beg end)))
+
+(defun typst-live-preview-default-fragment-at (pos)
+  "Return the entry of the outermost fragment node at POS, or nil."
+  (when-let* ((node (typst-live-preview-fragment-node-at pos)))
+    (typst-live-preview--node-entry node)))
+
+(defun typst-live-preview-collect-fragments (&optional beg end)
+  "Return the entries of the previewable fragments between BEG and END.
+See `typst-live-preview-fragments-function'."
+  (funcall typst-live-preview-fragments-function beg end))
+
+(defun typst-live-preview-fragment-at (&optional pos)
+  "Return the entry of the fragment at POS (default point), or nil.
+See `typst-live-preview-fragment-at-function'."
+  (funcall typst-live-preview-fragment-at-function (or pos (point))))
 
 (defun typst-live-preview--section-bounds ()
   "Return (BEG . END) of the section at point.
@@ -651,19 +696,18 @@ STARTS is from `typst-live-preview--equation-starts'."
   "Re-render the previewed equations after FROM whose number changed."
   (when (and typst-live-preview--numbered (typst-live-preview--parser))
     (let ((starts (typst-live-preview--equation-starts))
-          nodes)
+          entries)
       (dolist (ov (overlays-in (or from (point-min)) (point-max)))
         (when-let* (((typst-live-preview--overlay-p ov))
                     (n (overlay-get ov 'typst-live-preview-number))
                     ((/= n (typst-live-preview--equation-number
                             (overlay-start ov) starts)))
-                    (node (typst-live-preview-fragment-at (overlay-start ov)))
-                    ((= (treesit-node-start node) (overlay-start ov))))
-          (push node nodes)))
-      (when nodes
-        (typst-live-preview--place-from-nodes
-         (sort nodes (lambda (a b) (< (treesit-node-start a)
-                                      (treesit-node-start b)))))))))
+                    (entry (typst-live-preview-fragment-at (overlay-start ov)))
+                    ((= (car entry) (overlay-start ov)))
+                    ((not (nth 3 entry))))
+          (push entry entries)))
+      (when entries
+        (typst-live-preview-place (sort entries #'car-less-than-car))))))
 
 
 ;;;; Overlays
@@ -1035,10 +1079,6 @@ file.  Return nil for buffers without a local file."
     (when-let* ((root (funcall typst-live-preview-root-function)))
       (file-name-as-directory (expand-file-name root)))))
 
-(defun typst-live-preview--place-from-nodes (nodes)
-  "Preview the fragment NODES."
-  (typst-live-preview-place (mapcar #'typst-live-preview--node-entry nodes)))
-
 (defun typst-live-preview--font-size ()
   "Return the Typst text size for previews, in pt."
   (or (plist-get typst-live-preview-appearance-options :font-size) 11.0))
@@ -1072,7 +1112,7 @@ Typst buffers, and to `typst-live-preview-preamble' elsewhere."
          fragments)
     (setq typst-live-preview--numbered numbered)
     (dolist (entry entries)
-      (pcase-let* ((`(,beg ,end ,provided) entry)
+      (pcase-let* ((`(,beg ,end ,provided . ,_) entry)
                    (value (or provided (buffer-substring-no-properties beg end)))
                    (bg (typst-live-preview--background beg end))
                    (number (and numbered
@@ -1804,9 +1844,9 @@ fragment, or one whose bounds no longer match OV, is left alone so
 the last preview stays visible, and images go to the live cache."
   (when-let* ((buf (overlay-buffer ov)))
     (with-current-buffer buf
-      (let* ((start (overlay-start ov))
-             (node (typst-live-preview--outermost-fragment
-                    (typst-live-preview--node-at start))))
+      (pcase-let* ((start (overlay-start ov))
+                   (entry (typst-live-preview-fragment-at start))
+                   (`(,beg ,end ,value ,invalid) entry))
         ;; The fragment must still start at the overlay, give or take
         ;; a retyped opening "$" (inserted just before the overlay,
         ;; which is front-advance).  Otherwise a deleted "$" has
@@ -1814,23 +1854,20 @@ the last preview stays visible, and images go to the live cache."
         ;; Once done, equations after it may need new numbers.
         (cond
          ((and live
-               (or (null node)
-                   (treesit-node-check node 'has-error)
-                   (/= (treesit-node-start node) start)
-                   (/= (treesit-node-end node) (overlay-end ov))
-                   (typst-live-preview--empty-p (treesit-node-text node t)))))
+               (or (null entry) invalid
+                   (/= beg start)
+                   (/= end (overlay-end ov))
+                   (typst-live-preview--empty-p value))))
          (live
           (let ((typst-live-preview--live-p t))
-            (typst-live-preview--place-from-nodes (list node))))
-         ((or (null node)
-              (not (<= (1- start) (treesit-node-start node) start))
-              (treesit-node-check node 'has-error))
+            (typst-live-preview-place (list entry))))
+         ((or (null entry) invalid
+              (not (<= (1- start) beg start)))
           (delete-overlay ov))
-         ((typst-live-preview--empty-p (treesit-node-text node t))
+         ((typst-live-preview--empty-p value)
           (delete-overlay ov)
-          (typst-live-preview--ensure-overlay (treesit-node-start node)
-                                              (treesit-node-end node)))
-         (t (typst-live-preview--place-from-nodes (list node))))
+          (typst-live-preview--ensure-overlay beg end))
+         (t (typst-live-preview-place (list entry))))
         (unless live
           (typst-live-preview--renumber start))))))
 
@@ -1845,14 +1882,14 @@ This is meant for `after-change-functions'."
       (setq typst-live-preview--pending
             (cons (copy-marker beg) (copy-marker end t))))))
 
-(defun typst-live-preview--maybe-track (node pos)
-  "Ensure the fragment NODE has an overlay, marked as modified.
-Return NODE if it should be previewed now, that is if POS is
-outside it.  Return nil if POS is inside it, or if NODE already
-had an overlay.  An edited overlay that starts with NODE but ends
-elsewhere is moved to NODE first."
-  (let* ((beg (treesit-node-start node))
-         (end (treesit-node-end node))
+(defun typst-live-preview--maybe-track (entry pos)
+  "Ensure the fragment of ENTRY has an overlay, marked as modified.
+Return ENTRY if it should be previewed now, that is if POS is
+outside it.  Return nil if POS is inside it, or if the fragment
+already had an overlay.  An edited overlay that starts with the
+fragment but ends elsewhere is moved to the fragment first."
+  (let* ((beg (nth 0 entry))
+         (end (nth 1 entry))
          (old (typst-live-preview--overlay-at beg)))
     ;; An edited overlay can fall short of its fragment, as when the
     ;; closing "$" is retyped just after it; stretch it to the fragment.
@@ -1875,7 +1912,7 @@ elsewhere is moved to NODE first."
               (when typst-live-preview--live-generator
                 (funcall typst-live-preview--live-generator (current-buffer)))
               nil)
-          node)))))
+          entry)))))
 
 (defun typst-live-preview--process-changes ()
   "Track and preview the fragments in the pending changed region.
@@ -1884,7 +1921,7 @@ Afterwards, re-render the equations whose number changed."
     (setq typst-live-preview--pending nil)
     (let ((beg (marker-position (car p)))
           (end (marker-position (cdr p)))
-          nodes)
+          entries)
       (set-marker (car p) nil)
       (set-marker (cdr p) nil)
       (when (and beg end (typst-live-preview--parser))
@@ -1896,13 +1933,13 @@ Afterwards, re-render the equations whose number changed."
             (setq beg (min beg (overlay-start o))
                   end (max end (overlay-end o)))))
         (when typst-live-preview-mode-track-inserts
-          (dolist (node (typst-live-preview-collect-fragments
-                         (max (point-min) (1- beg))
-                         (min (point-max) (1+ end))))
-            (when-let* ((node (typst-live-preview--maybe-track node (point))))
-              (push node nodes)))
-          (when nodes
-            (typst-live-preview--place-from-nodes (nreverse nodes))))
+          (dolist (entry (typst-live-preview-collect-fragments
+                          (max (point-min) (1- beg))
+                          (min (point-max) (1+ end))))
+            (when-let* ((entry (typst-live-preview--maybe-track entry (point))))
+              (push entry entries)))
+          (when entries
+            (typst-live-preview-place (nreverse entries))))
         (typst-live-preview--renumber beg)))))
 
 ;;;; Live previews
@@ -2201,22 +2238,22 @@ the mode is enabled."
 
 ;;;; Commands
 
-(defun typst-live-preview--toggle (node)
-  "Toggle the preview of the fragment NODE.
+(defun typst-live-preview--toggle (entry)
+  "Toggle the preview of the fragment of ENTRY.
 This works with `typst-live-preview-mode', should it be on."
-  (let* ((beg (treesit-node-start node))
-         (end (treesit-node-end node))
+  (let* ((beg (nth 0 entry))
+         (end (nth 1 entry))
          (ov (typst-live-preview--overlay-at beg)))
     (cond
      ((not typst-live-preview-mode)
       (if (typst-live-preview-clear-overlays beg end)
           (message "Typst preview removed")
-        (typst-live-preview--place-from-nodes (list node))))
+        (typst-live-preview-place (list entry))))
      ((not ov)
-      (typst-live-preview--place-from-nodes (list node))
+      (typst-live-preview-place (list entry))
       (message "Creating Typst preview"))
      ((eq (overlay-get ov 'typst-live-preview-state) 'modified)
-      (typst-live-preview--place-from-nodes (list node))
+      (typst-live-preview-place (list entry))
       (overlay-put ov 'typst-live-preview-view-text t))
      ((overlay-get ov 'display)
       (typst-live-preview-clear-overlays beg end)
@@ -2232,10 +2269,10 @@ This works with `typst-live-preview-mode', should it be on."
   (let ((ws (if (window-live-p (get-buffer-window (current-buffer)))
                 (max beg (min end (window-start)))
               beg)))
-    (typst-live-preview--place-from-nodes
+    (typst-live-preview-place
      (nconc (typst-live-preview-collect-fragments ws end)
             (and (< beg ws)
-                 (cl-remove-if (lambda (n) (>= (treesit-node-end n) ws))
+                 (cl-remove-if (lambda (e) (>= (nth 1 e) ws))
                                (typst-live-preview-collect-fragments beg ws)))))))
 
 ;;;###autoload
@@ -2259,14 +2296,14 @@ Interactively, MODE comes from the prefix argument:
   (unless (typst-live-preview--parser)
     (user-error "No Typst tree-sitter parser in this buffer"))
   (when (and (display-graphic-p) (image-type-available-p 'svg))
-    (let (node)
+    (let (entry)
       (unless (and mode (symbolp mode))
         (setq mode (pcase (car-safe mode)
                      (64 'clear-buffer)
                      (16 'buffer)
                      (4 (if (use-region-p) 'clear-region 'clear-section))
                      ((guard (use-region-p)) 'region)
-                     (_ (if (setq node (typst-live-preview-fragment-at))
+                     (_ (if (setq entry (typst-live-preview-fragment-at))
                             'point 'section)))))
       (pcase mode
         ('buffer (typst-live-preview--preview-region (point-min) (point-max)))
@@ -2284,8 +2321,8 @@ Interactively, MODE comes from the prefix argument:
         ('clear-region
          (typst-live-preview-clear-overlays (region-beginning) (region-end)))
         ('point
-         (when-let* ((node (or node (typst-live-preview-fragment-at))))
-           (typst-live-preview--toggle node)))
+         (when-let* ((entry (or entry (typst-live-preview-fragment-at))))
+           (typst-live-preview--toggle entry)))
         (bad (error "Invalid `typst-live-preview' mode: %S" bad))))))
 
 ;;;###autoload
@@ -2298,8 +2335,8 @@ point, else the whole buffer.  With CLEAR-ALL (interactively
    (cond
     (current-prefix-arg (list nil nil t))
     ((use-region-p) (list (region-beginning) (region-end)))
-    ((when-let* ((node (typst-live-preview-fragment-at)))
-       (list (treesit-node-start node) (treesit-node-end node))))
+    ((when-let* ((entry (typst-live-preview-fragment-at)))
+       (list (nth 0 entry) (nth 1 entry))))
     (t (list nil nil))))
   (typst-live-preview-clear-overlays beg end)
   (if clear-all
@@ -2309,8 +2346,8 @@ point, else the whole buffer.  With CLEAR-ALL (interactively
            (font-size (typst-live-preview--font-size))
            (starts (and (typst-live-preview--numbering-p preamble)
                         (or (typst-live-preview--equation-starts) '(0)))))
-      (dolist (node (typst-live-preview-collect-fragments beg end))
-        (pcase-let ((`(,b ,e ,value) (typst-live-preview--node-entry node)))
+      (dolist (entry (typst-live-preview-collect-fragments beg end))
+        (pcase-let ((`(,b ,e ,value . ,_) entry))
           (typst-live-preview--remove-cached
            (typst-live-preview--hash
             preamble value (typst-live-preview--background b e) font-size
@@ -2353,10 +2390,10 @@ point, else the whole buffer.  With CLEAR-ALL (interactively
 In that buffer, \\<typst-live-preview-edit-mode-map>\\[typst-live-preview-edit-commit] writes the fragment back and \\[typst-live-preview-edit-abort] discards
 the changes."
   (interactive)
-  (let* ((node (or (typst-live-preview-fragment-at)
-                   (user-error "No Typst fragment at point")))
-         (beg (treesit-node-start node))
-         (end (treesit-node-end node))
+  (let* ((entry (or (typst-live-preview-fragment-at)
+                    (user-error "No Typst fragment at point")))
+         (beg (nth 0 entry))
+         (end (nth 1 entry))
          (offset (- (point) beg))
          (source (current-buffer))
          (base (and typst-live-preview-numbered
@@ -2382,7 +2419,7 @@ the changes."
         (unless typst-live-preview-mode
           (typst-live-preview-mode 1)))
       (typst-live-preview-edit-mode 1)
-      (setq inner (and (equal (treesit-node-type node) "math")
+      (setq inner (and (string-prefix-p "$" (nth 2 entry))
                        (typst-live-preview--hide-math-delimiters)))
       (setq typst-live-preview--edit-markers markers
             typst-live-preview--edit-window-config config)
@@ -2392,9 +2429,9 @@ the changes."
         (goto-char (max (car inner) (min (point) (cdr inner))))))
     (pop-to-buffer buf)
     ;; Open the fragment and request its live preview.
-    (when-let* ((node (typst-live-preview-fragment-at (point-min))))
+    (when-let* ((entry (typst-live-preview-fragment-at (point-min))))
       (typst-live-preview--handle-pre-cursor)
-      (typst-live-preview--maybe-track node (point)))))
+      (typst-live-preview--maybe-track entry (point)))))
 
 (defun typst-live-preview--hide-math-delimiters ()
   "Hide the \"$\" around the math that fills the current buffer.
@@ -2449,7 +2486,7 @@ between them, or nil if there is none to show."
               (setq end (point))))
           (when (and commit (typst-live-preview--parser)
                      (display-graphic-p))
-            (typst-live-preview--place-from-nodes
+            (typst-live-preview-place
              (typst-live-preview-collect-fragments beg end))
             (typst-live-preview--renumber beg)))))
     (set-marker (car markers) nil)

@@ -159,7 +159,7 @@ Return the value of PRED."
 #let f = figure(rect())
 "
     (let ((typst-live-preview-code-functions '("figure")))
-      (should (equal (mapcar (lambda (n) (treesit-node-text n t))
+      (should (equal (mapcar (lambda (e) (nth 2 e))
                              (typst-live-preview-collect-fragments))
                      '("$x$" "$ y = 1 $" "$sqrt($ z $)$"
                        "#figure(rect(), caption: [C])"))))
@@ -168,19 +168,19 @@ Return the value of PRED."
 
 (ert-deftest typst-live-preview-collect-skips-errors ()
   (tlp-test--with-parse "Good $x$ and bad $x^$ too.\n"
-    (should (equal (mapcar (lambda (n) (treesit-node-text n t))
+    (should (equal (mapcar (lambda (e) (nth 2 e))
                            (typst-live-preview-collect-fragments))
                    '("$x$")))))
 
 (ert-deftest typst-live-preview-fragment-at ()
   (tlp-test--with-parse "A $x + y$ b"
     (should-not (typst-live-preview-fragment-at 1))
-    (should (equal (treesit-node-text (typst-live-preview-fragment-at 3) t)
+    (should (equal (nth 2 (typst-live-preview-fragment-at 3))
                    "$x + y$"))
-    (should (equal (treesit-node-text (typst-live-preview-fragment-at 6) t)
+    (should (equal (nth 2 (typst-live-preview-fragment-at 6))
                    "$x + y$"))
     ;; Right after the closing dollar sign.
-    (should (equal (treesit-node-text (typst-live-preview-fragment-at 10) t)
+    (should (equal (nth 2 (typst-live-preview-fragment-at 10))
                    "$x + y$"))
     (should-not (typst-live-preview-fragment-at 11))))
 
@@ -724,19 +724,17 @@ Return the parser."
     (insert tlp-test--host-text)
     (tlp-test--host-setup)
     ;; Only the math in the ranges is found; "$5" is prose.
-    (should (equal (mapcar (lambda (n) (treesit-node-text n t))
+    (should (equal (mapcar (lambda (e) (nth 2 e))
                            (typst-live-preview-collect-fragments))
                    '("$x^2$" "$ a + b $")))
     (should-not (typst-live-preview-fragment-at (tlp-test--host-pos "$5" 1)))
     (should-not (typst-live-preview-fragment-at (tlp-test--host-pos "Inline")))
-    (should (equal (treesit-node-text
-                    (typst-live-preview-fragment-at (tlp-test--host-pos "x^2" 1))
-                    t)
+    (should (equal (nth 2
+                    (typst-live-preview-fragment-at (tlp-test--host-pos "x^2" 1)))
                    "$x^2$"))
     ;; Whitespace inside display math belongs to it.
-    (should (equal (treesit-node-text
-                    (typst-live-preview-fragment-at (tlp-test--host-pos "$ a" 1))
-                    t)
+    (should (equal (nth 2
+                    (typst-live-preview-fragment-at (tlp-test--host-pos "$ a" 1)))
                    "$ a + b $"))
     ;; The statements in the ranges form the preamble.
     (should (string-search "#let a = 1" (typst-live-preview-buffer-preamble)))))
