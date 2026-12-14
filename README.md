@@ -13,9 +13,9 @@ Tree Sitter support for [Typst](https://github.com/typst/typst). Minimum Emacs v
 A fork of [typst-ts-mode](https://codeberg.org/meow_king/typst-ts-mode), on
 branch `rewrite` (`local` plus support for the rewritten grammar), written against the grammar on
 branch `rewrite` of [this fork of uben0's grammar](https://github.com/davidwholm/tree-sitter-typst).
-It also has `typst-live-preview.el`: inline previews of math and figures,
-modelled on Org's `org-latex-preview` (`typst-live-preview-mode`,
-`typst-live-preview-edit`).  Its tests are in `test/`.
+Inline previews of math and figures live in a package of their own,
+[typst-live-preview](https://github.com/davidwholm/typst-live-preview), which
+works in `typst-ts-mode` buffers.
 
 ## Related Packages
 
